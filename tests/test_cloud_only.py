@@ -340,7 +340,12 @@ def test_a_serial_from_another_account_is_dropped_after_a_sign_in(tmp_path):
     forgot = []
     stop = CountingStop(2)
     c = cloud(tmp_path, FakeSDK([SN2, "YB0000DEMO0003"]), sn=SN)
-    c.sn_source, c.on_forget, c._check_sn = (lambda: "account"), forgot.append, True
+
+    def forget(sn, stop):
+        forgot.append(sn)
+        c.sn = None
+        return True
+    c.sn_source, c.on_forget, c._check_sn = (lambda: "account"), forget, True
     c._refresh = lambda: True
     c._run(stop)
     assert c.sn is None and forgot == [SN]
@@ -368,18 +373,78 @@ def test_the_serial_is_not_dropped_while_a_map_write_holds_the_lock(tmp_path, mo
     o, env, store = _ops(tmp_path, monkeypatch)
     sdk = FakeSDK([SN2])                                         # the new account lacks the kept robot
     c = cloud(tmp_path, sdk, sn=SN)
-    c.sn_source, c.on_forget, c._check_sn = o._kept_sn_source, o.rec.forget_account_sn, True
+    o.cloud = c                                                  # the one Ops forgets the serial on
+    c.sn_source, c.on_forget, c._check_sn = o._kept_sn_source, o._cloud_forgot_sn, True
     o.rec.keep_sn(SN)
 
     async def during_write():
+        o._loop = asyncio.get_running_loop()
         async with o.map_writer.lock:
             assert c._kept_sn_elsewhere(threading.Event()) is None
             assert c.sn == SN and c._check_sn and sdk.listed == 0    # kept, check still pending, nothing asked
         c._check_tried_at = 0.0
-        assert c._kept_sn_elsewhere(threading.Event()) is not None   # the write is over: the check runs
+        assert await asyncio.to_thread(c._kept_sn_elsewhere, threading.Event()) is not None   # write over: it runs
         assert c.sn is None
 
     run(during_write())
+
+
+def test_a_write_that_starts_after_the_last_check_keeps_the_serial(tmp_path, monkeypatch):
+    """#94: the cloud's last sn_source() check saw no write, then a write took the lock before the serial was
+    dropped. The drop is decided on the event loop, where the lock is, so it is refused and nothing goes to
+    snowbot/None/..."""
+    o, env, store = _ops(tmp_path, monkeypatch)
+    c = cloud(tmp_path, FakeSDK([SN2]), sn=SN)
+    o.cloud = c                                                  # the one Ops forgets the serial on
+    c.on_forget, c._check_sn = o._cloud_forgot_sn, True
+    o.rec.keep_sn(SN)
+    answers, seen = [], []
+
+    async def _take_lock():
+        await o.map_writer.lock.__aenter__()
+
+    def source_then_write_starts():
+        answers.append(o._kept_sn_source())                      # what the worker's check sees: no write yet
+        if len(answers) == 2:                                    # the final check, after the listing: it passes, and
+            asyncio.run_coroutine_threadsafe(_take_lock(), o._loop).result(timeout=5)   # only then the write starts
+        return answers[-1]
+
+    c.sn_source = source_then_write_starts
+
+    async def scenario():
+        o._loop = asyncio.get_running_loop()
+        got = await asyncio.to_thread(c._kept_sn_elsewhere, threading.Event())
+        seen.append((got, c.sn, c._check_sn, o.map_writer.lock.locked(), answers[:]))
+        await o.map_writer.lock.__aexit__(None, None, None)
+        c.sn_source, c._check_tried_at = o._kept_sn_source, 0.0
+        assert await asyncio.to_thread(c._kept_sn_elsewhere, threading.Event()) is not None
+        assert c.sn is None
+
+    run(scenario())
+    assert seen == [(None, SN, True, True, ["account", "account"])]   # both checks passed; the drop was refused
+
+
+def test_a_stopped_workers_forget_request_is_ignored(tmp_path, monkeypatch):
+    """A new sign-in stopped the worker while its drop was queued: the loop must not act on the old lookup."""
+    o, env, store = _ops(tmp_path, monkeypatch)
+    o.cloud = c = cloud(tmp_path, FakeSDK([SN2]), sn=SN)
+    o.rec.keep_sn(SN)
+    stop = threading.Event()
+
+    async def scenario():
+        o._loop = asyncio.get_running_loop()
+        stop.set()
+        assert await asyncio.to_thread(o._cloud_forgot_sn, SN, stop) is False
+
+    run(scenario())
+    assert c.sn == SN and _kept(store) != {}
+
+
+def test_the_cloud_never_publishes_without_a_serial(tmp_path):
+    c = cloud(tmp_path, FakeSDK([]), sn=None)
+    c._mqtt, c.connected = SimpleNamespace(publish=lambda *a, **k: (_ for _ in ()).throw(AssertionError("sent"))), True
+    with pytest.raises(ConnectionError):
+        c.publish("set_map", {})
 
 
 @pytest.mark.parametrize("source", ["heart_beat", "settings"])
