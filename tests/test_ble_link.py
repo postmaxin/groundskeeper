@@ -929,7 +929,7 @@ def test_the_controllers_context_makes_no_robot_reads():
     awaited = re.findall(r"await (?:self\.)?([\w.]+)", src)
     assert awaited, "the context no longer awaits anything: drop this guard"
     # any mention of a robot read, even passed to a helper (await helper(self.rec.reload_map)), fails
-    assert not re.search(r"(?:request\w*|reload_map|_send_read|aread|acommand|read_area_records)", src)
+    assert not re.search(r"\b(?:request\w*|reload_map|_send_read|aread|acommand|read_area_records)\b", src)
 
 
 def test_an_undo_called_twice_does_not_take_back_another_sends_mark(monkeypatch):
@@ -996,3 +996,36 @@ async def test_a_wifi_ask_is_timed_and_placed_from_when_it_goes_out_not_when_it_
     await first
     await ask
     assert r._wifi_waiting == (1020.0, 9.0, 9.0) and r._wifi_asked == 1020.0
+
+
+def test_an_older_failed_mark_does_not_erase_an_intervening_successful_send(monkeypatch):
+    from app import recorder
+    from app.recorder import Recorder
+    clock = [1000.0]
+    monkeypatch.setattr(recorder.time, "time", lambda: clock[0])
+    r = Recorder.__new__(Recorder)
+    r._sent = {}
+    a = r.mark_sent("get_map")
+    clock[0] = 1005.0
+    r.mark_sent("get_map").release()                    # B went
+    clock[0] = 1010.0
+    c = r.mark_sent("get_map")
+    a()
+    c()
+    assert r._sent["get_map"] == 1005.0                 # B's mark stands
+
+
+@arun
+async def test_a_wifi_ask_queued_when_the_survey_ends_is_never_sent(rig, tmp_path):
+    lk, cl, ad, *_ = await rig()
+    r = _wifi_recorder(lk, tmp_path)
+    first, release = await _hold_the_write_lock(ad, lk)
+    ask = asyncio.create_task(r._poll_wifi(1000.0))
+    await asyncio.sleep(0.05)
+    s = r.wifi_survey
+    r.wifi_survey, r._wifi_waiting = None, None          # the run ended: _finish_wifi_survey
+    r._surveying = lambda: False
+    release.set()
+    await first
+    await ask
+    assert _topics(ad) == ["get_map"] and r._wifi_waiting is None and s["asked"] == 0

@@ -137,6 +137,10 @@ def _ota_text(v, limit: int) -> str | None:
     v = "".join(ch for ch in v[:limit * 4] if ch.isprintable()).strip()[:limit]     # never scan a huge string whole
     return v or None
 
+class _SurveyOver(Exception):
+    """A queued Wi-Fi ask found its survey ended before it could go out."""
+
+
 class Recorder:
     sn: str | None = None            # the robot followed (set in __init__; a bare object made in a test has none)
     received, last_message_at = 0, 0.0
@@ -338,7 +342,7 @@ class Recorder:
         now = time.time()
         with self.__dict__.setdefault("_own_lock", threading.Lock()):
             chain = self.__dict__.setdefault("_marks", {}).setdefault(cmd, [])
-            mark = [self._sent.get(cmd)]             # [what _sent held before this mark]
+            mark = [self._sent.get(cmd), now]        # [what _sent held before this mark, this mark's stamp]
             chain.append(mark)
             self._sent[cmd] = now
         was = after = None
@@ -372,7 +376,8 @@ class Recorder:
                     i = chain.index(mark)
                     chain.pop(i)
                     if i < len(chain):
-                        chain[i][0] = mark[0]          # a later send's mark now stands on what this one stood on
+                        if chain[i][0] == mark[1]:     # a later send's mark stood on this one: it stands on what
+                            chain[i][0] = mark[0]      # this one stood on (not if another send or write came between)
                     elif self._sent.get(cmd) == now:   # the newest, and nothing has set the time since
                         if mark[0] is None:
                             self._sent.pop(cmd, None)
@@ -1298,11 +1303,13 @@ class Recorder:
 
             def arm() -> None:
                 nonlocal ask
+                if self.wifi_survey is not s or not self._surveying():
+                    raise _SurveyOver()                # the survey ended while this waited: nothing goes out for it
                 # Waiting is set when the request is about to go (after any wait for BLE's write lock, so an answer
                 # that lands while it is queued is not taken for this ask's), and before it is written: over BLE the
                 # answer can be handled before the send returns (as with a request's future).
                 waited = time.time() - t0              # the time and place it goes out, not when it queued;
-                at = now + waited if waited >= 1 else now   # a wait of under a second is only clock noise
+                at = now + waited if waited >= 1 else now   # under 1 s is clock noise, not a queue
                 self._wifi_waiting = ask = (at, self.t.get("x"), self.t.get("y"))
                 self._wifi_asked = at
                 s["asked"] += 1
@@ -1311,6 +1318,8 @@ class Recorder:
             try:
                 self._sent["get_wifi_list"] = self._wifi_asked = now
                 await self._send_read("get_wifi_list", before=arm)
+            except _SurveyOver:
+                pass
             except Exception as exc:
                 # Taken back only if this ask is still open: an answered or timed-out one is already counted, and
                 # an uncertain BLE delivery may still be answered.
