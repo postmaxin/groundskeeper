@@ -299,6 +299,17 @@ def test_odd_input_is_refused_not_a_crash(client):
     assert client.c.post("/api/auth/login", json={"password": 12345678}).status_code == 403
 
 
+def test_password_cookie_is_secure_only_when_the_proxy_says_https(client):
+    # Pins what docs/user/settings.md tells people to set up: a TLS-ending proxy must send X-Forwarded-Proto: https.
+    signed_in(client)
+    def cookie(headers):
+        r = client.c.post("/api/auth/login", json={"password": "correct horse"}, headers=headers)
+        assert r.status_code == 200, r.text
+        return r.headers["set-cookie"].lower()
+    assert "secure" not in cookie({}).replace("httponly", "")
+    assert "secure" in cookie({"x-forwarded-proto": "https"}).replace("httponly", "")
+
+
 def test_origin_behind_a_proxy(client):
     h = {"origin": "https://mow.example.org", "host": "groundskeeper:8425"}
     assert not auth.same_origin("POST", h)
