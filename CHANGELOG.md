@@ -7,6 +7,10 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ### Fixed
 
+- **OIDC sign-in survives a key rotation at a provider that publishes keys without a `kid`** (#13). When the ID
+  token's signature fails and it names no key, the panel now re-reads the provider's keys once (at most every 30
+  seconds) and tries again, instead of refusing everyone until the hourly refresh.
+
 - **An installed copy (pip / uv) now has its bundled catalog, web UI and Help pages** (#9). The wheel carries them
   under `app/_data/`; `PANEL_DATA_ROOT` can point at another copy. Checkouts and the container are unchanged.
 
@@ -18,6 +22,10 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 - **Behind a TLS proxy, send `X-Forwarded-Proto: https`** (#14). Without it the password sign-in cookie isn't
   Secure. The reverse-proxy note in Settings help and `.env.example` now say so, and a test pins the behaviour.
+
+- **OIDC sign-in no longer asks a provider that is down on every attempt** (#11). A failed read of the provider's
+  configuration is remembered for 5 seconds, so a burst of sign-in starts during an outage makes one outbound request
+  instead of one each.
 
 ### Added
 
