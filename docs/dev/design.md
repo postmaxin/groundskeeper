@@ -10,14 +10,16 @@ the section changes in the same PR.
 Companion documents in this folder:
 
 - [`protocol.md`](protocol.md): the robot's MQTT protocol, access rules and every known read command.
-- [`map-writes.md`](map-writes.md): the map, area, plan and schedule write commands, as captured from the official app.
+- [`map-writes.md`](map-writes.md): the map, area, plan and schedule write commands, as captured from the official app or
+  read statically from its code.
 - [`robot-states.md`](robot-states.md): state codes, pause reasons, error codes and the thresholds the panel uses.
 - [`ui-design.md`](ui-design.md): navigation, the colour tokens and the chart rules.
 - [`imagery-catalog.md`](imagery-catalog.md): the aerial imagery source catalog.
 - [`decisions/`](decisions/): why the panel is the way it is, one decision per record.
 
 Groundskeeper is not affiliated with Yarbo. It uses the commands Yarbo's own SDK documents, read commands the
-community has documented, and write commands only as they were captured from the official app.
+community has documented, and write commands only as they were captured from the official app or read statically
+from its code (ADR 0014), each replayed against a test object before use.
 
 ---
 
@@ -185,7 +187,10 @@ becomes NULL and a one-time warning, never a failed insert.
 Runs are plan sessions: the run follows the robot's own plan state (`on_going_planning`, `planning_paused`,
 `on_going_recharging`; codes in [`robot-states.md`](robot-states.md)), so a charging break mid-plan stays one run.
 A plan that stops showing for under 30 s while the robot was held mid-plan keeps the run open. Two runs can be
-joined by hand when one mow was split.
+joined by hand when one mow was split. A head change ends the open run ("head changed"): when a message names a head
+other than the one the run was recorded with (none counts; a message that names no head, or a value that is not a
+whole number, does not), the run so far ends and the next movement starts a new run with the new head. A plan session
+is only joined across runs of the same head, so the two never rejoin.
 
 **The robot's `StateMSG.stuck` flag is unreliable**: it has stayed 0 through a stuck spell of over ten minutes.
 The panel therefore runs its own stall rule: while the robot is mowing, between areas or heading home, staying
@@ -470,8 +475,8 @@ The panel does not get into the robot, and no video passes through the panel. It
    is not in the MCP `ROUTES`, sends `Cache-Control: no-store`, and logs and records nothing that contains the token,
    key or salt. A successful fetch records one event, `robot video: <camera> camera opened by <person>`, at most once
    per person per camera per 10 minutes (kept in memory, so a restart may repeat one): an OIDC account by its name, a
-   password sign-in as "someone signed in with the password". Only the camera's shown name and the person go in it. The robot service's address is built in (`video.DEFAULT_SERVICE_URL`, the one the official app
-   uses), so nobody has to find an address and paste it: a wrong one would be handed the Yarbo session.
+   password sign-in as "someone signed in with the password". Only the camera's shown name and the person go in it.
+   The robot service's address is built in (`video.DEFAULT_SERVICE_URL`, the one the official app uses), so nobody has to find an address and paste it: a wrong one would be handed the Yarbo session.
    `YARBO_ROBOT_SERVICE_URL` (environment) replaces it if Yarbo moves the service. It is never a Settings field: the
    route sends the Yarbo session JWT to that address, so a signed-in person who could set it could collect the JWT.
    The demo has no address, and there the route answers 503 "not configured".
@@ -606,9 +611,9 @@ run), H.264 only, the browser SDK's decryption with a bytes salt, and any cap on
 - **Decoder:** zlib/JSON/binary detection; known commands annotated.
 - **Command explorer:** every command seen or documented, its payloads, replies, route, and safety class
   (read / control / write / blocked).
-- **Replay rule:** reads replay freely. A write is used by the panel only after it has been captured from the app
-  and replayed against a harmless test object (create and delete a small test feature), with read-back
-  ([ADR 0004](decisions/0004-writes-from-captures-read-back.md)).
+- **Replay rule:** reads replay freely. A write is used by the panel only after it has been captured from the app or
+  read statically from its code, and replayed against a harmless test object (create and delete a small test
+  feature), with read-back ([ADR 0014](decisions/0014-commands-from-captures-or-static-reads.md)).
 
 One capture per change type, one change per save, so each field can be matched to its meaning. The captures behind
 the panel's write support are summarised in [`map-writes.md`](map-writes.md).

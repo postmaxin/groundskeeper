@@ -1081,7 +1081,7 @@ const metricsRow = (d) => srow("Metrics",
        () => saveSetting("metrics_enabled", !d.st.metrics_enabled,
                          d.st.metrics_enabled ? "Metrics are off." : "Metrics are on."), "btn"));
 function secAccess(d) {
-  const a = d.access || {};
+  const a = d.access || { people: null };               // a failed fetch: the sessions list is unavailable
   if (a.disabled) {
     return [scard("Sign-in", srow("Off", ["PANEL_AUTH=off is set, so anyone who can reach this panel can use it, robot control included. ",
                                            "Only for a panel behind a reverse proxy that signs people in."], sstate(CORAL, "Off"))),
@@ -1135,8 +1135,9 @@ function secAccess(d) {
       a.password === false ? null
         : sfoot("Forgot the password? Run ", mono("python -m app.auth reset"), " in the container and restart it; its log shows a new setup code.")),
     scard("Who is signed in",
-      snote(`Sessions last ${a.session_days || 30} days and are not renewed. Someone you take out of the allowed group at the provider `,
-            `keeps the sessions they already have until they run out; sign them out here to end that now.`),
+      snote(`Sessions last ${a.session_days || 30} days and are not renewed. `,
+            `If you sign in through an identity provider, someone you take out of its allowed group keeps the sessions they already have until they run out; `,
+            `sign them out here to end that now.`),
       ...(a.people || []).map((p) => srow(`${p.password ? "Password" : p.name || "Unnamed account"}${p.you ? " (you)" : ""}`,
         `${p.sessions} session${p.sessions === 1 ? "" : "s"} · since ${when(p.since)} · last seen ${when(p.seen)} · latest runs out ${when(p.expires)}`,
         h("button", { type: "button", class: "btn slim", "data-key": `signout-${p.id}`, onclick: () => endPerson(p) }, "Sign out"))),

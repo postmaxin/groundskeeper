@@ -48,7 +48,7 @@ from .imagery.catalog import custom_entry
 from .imagery.discover import discover
 from . import mcp_server
 from .ops import Ops
-from .paths import ROOT
+from .paths import ROOT, report as report_data_root
 from .recorder import Recorder
 from .runtime import GROUPS, Runtime, found_sn
 from .store import Store
@@ -98,6 +98,7 @@ def warn_obsolete_env(environ) -> list[str]:
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI):
     env = config.load()
+    report_data_root(log)
     # Before anything starts: OIDC settings that would let anyone in, or nobody, stop the panel here (app/oidc.py).
     oidc_settings = oidc_mod.load(env.panel_url, auth_mod.password_enabled(), auth_mod.disabled())
     store = Store(env.data_dir)
@@ -390,9 +391,19 @@ async def auth_signout_person(request: Request, body: dict = Body(...)):
     _person(request)
     a = _auth(request)
     person = body.get("person")
+    cookie = request.cookies.get(auth_mod.COOKIE)
+    listed = a.people(cookie)                                              # display names only, never a subject
     if not isinstance(person, str) or not (n := a.end_person_sessions(person)):
         raise HTTPException(404, "no such person has a session")
-    a.store.event("auth", f"{n} session(s) of one person were signed out")
+
+    def _name(p: dict | None) -> str:
+        if p is None:
+            return "someone"
+        return "the password" if p["password"] else p["name"] or "an unnamed account"
+    target = next((p for p in listed if p["id"] == person), None)
+    actor = next((p for p in listed if p["you"]), None)
+    by = "themselves" if target is actor and actor else _name(actor)
+    a.store.event("auth", f"{n} session(s) of {_name(target)} were signed out by {by}")
     resp = JSONResponse({"ok": True, "ended": n, "people": a.people(request.cookies.get(auth_mod.COOKIE))})
     if not a.session_ok(request.cookies.get(auth_mod.COOKIE)):             # the caller ended their own
         resp.delete_cookie(auth_mod.COOKIE, path="/")
@@ -1416,7 +1427,7 @@ SETTINGS_DEFAULTS = {
     "webhook_url": None,
     "wifi_survey": "off",
     "robot_video_enabled": False,    # §13: the viewer's browser joins Agora; people only (POST /api/video/token)
-    "ble_enabled": False,            # ADR 0014: the optional Bluetooth route behind RobotLink; needs an adapter too
+    "ble_enabled": False,            # ADR 0015: the optional Bluetooth route behind RobotLink; needs an adapter too
     "metrics_enabled": False,        # #95: GET /api/metrics (Prometheus); people switch it on, tokens can't
 }
 

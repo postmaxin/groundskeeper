@@ -182,7 +182,7 @@ class OIDC:
         self._config_failed: tuple[float, str, str] | None = None     # when the last read failed: code, detail
         self._config_lock = asyncio.Lock()                # one read at a time: a burst of starts makes one request
         self._jwks: dict | None = None
-        self._kidless_refetch_at = 0.0                    # when a failing kid-less token last made the keys be re-read
+        self._kidless_refetch_at: float | None = None     # monotonic time of the last kid-less re-read
 
     # -- the provider ------------------------------------------------------------------------------------------------
     async def _get_json(self, url: str, **kw) -> dict:
@@ -311,8 +311,10 @@ class OIDC:
                 (s.allowed_groups and s.groups_claim not in claims)
                 or (s.allowed_domains and ("email" not in claims or "email_verified" not in claims))):
             info = self._merge(claims, await self._userinfo(tokens.get("access_token"), claims["sub"]))
-        user = next((str(info[k]) for k in ("preferred_username", "email", "sub") if info.get(k)), claims["sub"])
-        user = "".join(ch for ch in user if ch.isprintable())[:60]
+        # The name shown for the account. A token with neither claim gets a generic label, never the subject: the
+        # subject is the provider's id, kept for telling accounts apart, and must not appear as someone's name.
+        user = next((str(info[k]) for k in ("preferred_username", "email") if info.get(k)), "")
+        user = "".join(ch for ch in user if ch.isprintable())[:60] or "an account with no name"
         if not self._allowed(info):
             raise NotAllowed(user, str(claims["sub"])[:120])
         # `subject` is the whole thing, for telling accounts apart (a session's person id); `sub` is the short form to show.
@@ -358,16 +360,19 @@ class OIDC:
         key = await self._key_for(kid, alg)
         try:
             try:
-                claims = self._decode(token, key, alg)
+                claims = self._decode(token, key, alg, c["issuer"])
             except jwt.InvalidSignatureError:
                 # With no kid the one cached key is all we have, so a rotated key looks like a bad signature. Read the
                 # keys once more and try once more, but at most once per KIDLESS_REFETCH_S, so bad tokens can't make
                 # the panel hammer the provider.
-                if kid is not None or time.time() - self._kidless_refetch_at < KIDLESS_REFETCH_S:
+                now = time.monotonic()
+                if kid is not None or (self._kidless_refetch_at is not None
+                                       and now - self._kidless_refetch_at < KIDLESS_REFETCH_S):
                     raise
-                self._kidless_refetch_at = time.time()
-                self._jwks = None
-                claims = self._decode(token, await self._key_for(None, alg, retry=False), alg)
+                self._kidless_refetch_at = now
+                jwks = await self._get_json(c["jwks_uri"])        # the cached keys stay if this read fails
+                self._jwks = jwks
+                claims = self._decode(token, await self._key_for(None, alg, retry=False), alg, c["issuer"])
         except jwt.PyJWTError as exc:
             raise OIDCError("token", f"ID token refused: {exc}") from None
         aud = claims["aud"]
@@ -377,9 +382,9 @@ class OIDC:
             raise OIDCError("token", "ID token nonce does not match this sign-in")
         return claims
 
-    def _decode(self, token: str, key: jwt.PyJWK, alg: str) -> dict:
+    def _decode(self, token: str, key: jwt.PyJWK, alg: str, issuer: str) -> dict:
         return jwt.decode(token, key=key.key, algorithms=[alg], audience=self.settings.client_id,
-                          issuer=self._config["issuer"], leeway=LEEWAY_S,
+                          issuer=issuer, leeway=LEEWAY_S,
                           options={"require": ["exp", "iat", "iss", "aud", "sub"]})
 
     async def _userinfo(self, access_token, sub) -> dict:

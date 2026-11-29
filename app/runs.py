@@ -177,6 +177,10 @@ class RunDetector:
     paused_out: bool = False             # the last end was the PAUSE_CAP_S timeout
     unheld_at: float | None = None       # when a held robot's plan stopped showing as in progress
 
+    def close(self) -> None:
+        """The recorder ended the run itself (the head was changed): the next movement starts a new one."""
+        self.open, self.held_since, self.unheld_at, self.paused_out = False, None, None, False
+
     def update(self, ts: float, t: dict, plan_active: bool | None = None) -> str | None:
         """Returns 'start', 'end' or None. plan_active: is a plan in progress (Recorder.plan_active)."""
         if is_moving(t):

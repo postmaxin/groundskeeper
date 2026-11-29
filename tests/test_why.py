@@ -75,6 +75,7 @@ def test_robot_pauses_and_run_ends():
     assert why.from_end("error 902")["code"] == "run_error"
     assert why.from_end("paused, not resumed")["code"] == "not_resumed"
     assert why.from_end("stopped")["code"] == "stopped"
+    assert why.from_end("head changed")["code"] == "head_changed" and why.from_end("head changed")["severity"] == "info"
     assert why.from_error("WP017 Exceeded boundary")["fix"].startswith("Check the boundary")
 
 

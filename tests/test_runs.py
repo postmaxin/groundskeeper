@@ -118,7 +118,7 @@ def _bare_recorder(store):
     r.wifi_survey = None
     r._stall_anchor, r.stalled_s, r._stall_seen, r._stall_waiting, r._fix_back_at = None, 0.0, 0.0, False, None
     r.firmware, r._fw_pending, r.snapshot, r.run_id = {}, {}, {}, None
-    r.plans = []
+    r.plans, r.run_head = [], None
     return r
 
 

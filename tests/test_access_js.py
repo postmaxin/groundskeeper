@@ -18,5 +18,7 @@ def test_the_metrics_switch_shows_with_sign_in_off_and_on():
     assert "Metrics" in got["off"] and "Off" in got["off"]
     assert not any("token" in n.lower() for n in got["off"])         # tokens mean nothing with sign-in off
     assert "Metrics" in got["on"] and "New token" in got["on"]
+    assert "Could not load the list" in got["failed"]                # a failed fetch offers Retry...
+    assert "Could not load the list" not in got["empty"]             # ...an empty answer does not
     assert got["button"] == "Switch metrics off"
     assert got["saved"] == [["/api/settings/metrics_enabled", False]]

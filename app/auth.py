@@ -198,8 +198,8 @@ class Auth:
         An OIDC session has the provider's `sub` and display name; a password session has no name, so it is the one
         shared sign-in. With sign-in off there is no session: the same shared label."""
         s = self._sessions().get(_sha(token)) if isinstance(token, str) and token else None
-        if s and s.get("sub"):
-            return "sub:" + s["sub"], s.get("user") or "a signed-in account"
+        if s and (s.get("pid") or s.get("sub")):
+            return self.person_id(s), s.get("user") or "a signed-in account"
         return "password", "someone signed in with the password"
 
     def end_session(self, token: str | None) -> None:
@@ -213,7 +213,9 @@ class Auth:
     @staticmethod
     def person_id(session: dict) -> str:
         """A non-secret handle for whose session this is: a hash of the provider's `sub`, or "password" for the
-        password's sessions (they have no name). It is not derived from the session token."""
+        password's sessions (they have no name). It is not derived from the session token.
+        The id comes from the whole subject. Sessions from before `pid` was kept stored only `sub[:120]`, so for a
+        subject over 120 characters the same person shows as two rows until the old sessions run out (30 days)."""
         if session.get("pid"):
             return session["pid"]
         sub = session.get("sub")                  # a session from before `pid` was kept
@@ -247,7 +249,9 @@ class Auth:
     def end_person_sessions(self, person: str) -> int:
         """End every session of one person (see `person_id`); others are left alone. Returns how many ended."""
         sessions = self._sessions()
-        gone = [k for k, s in sessions.items() if self.person_id(s) == person]
+        now = time.time()                          # the same age filter as `people`: an expired session is not listed
+        gone = [k for k, s in sessions.items()
+                if now - s.get("created", 0) < SESSION_DAYS * 86400 and self.person_id(s) == person]
         for k in gone:
             del sessions[k]
         if gone:

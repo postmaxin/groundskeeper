@@ -14,5 +14,5 @@ body:
     attributes:
       label: Does it need a new robot command?
       description: |
-        The panel only sends commands captured from the official app. If this needs one, say what you do in the
+        The panel only sends commands captured from the official app or read from its code. If this needs one, say what you do in the
         Yarbo app to get the same result (see "Recording an app edit" in CONTRIBUTING.md).

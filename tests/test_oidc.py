@@ -271,6 +271,24 @@ def test_a_provider_that_is_down_is_asked_once_per_interval_not_once_per_start(p
     assert sign_in(p).status_code == 303 and signed_in(p)
 
 
+def test_concurrent_starts_during_an_outage_make_one_request(panel):
+    p = panel()
+    asked = []
+
+    async def slow_down(request):
+        asked.append(1)
+        await asyncio.sleep(0.05)                                     # long enough for every caller to be waiting
+        raise httpx.ConnectError("provider is down")
+    client = main.app.state.oidc
+    client._http = httpx.AsyncClient(transport=httpx.MockTransport(slow_down))
+
+    async def burst():
+        return await asyncio.gather(*(client.config() for _ in range(8)), return_exceptions=True)
+    results = asyncio.run(burst())
+    assert all(isinstance(r, oidc.OIDCError) and r.code == "unavailable" for r in results)
+    assert len(asked) == 1
+
+
 def test_a_discovery_with_an_unparseable_endpoint_is_a_provider_error_and_is_remembered(panel):
     p = panel()
     asked = []
@@ -308,7 +326,7 @@ def test_a_kid_less_token_that_keeps_failing_makes_one_refetch_not_a_loop(panel,
     sign_in(p)
     reads = p.idp.jwks_reads
     now = [time.time()]
-    monkeypatch.setattr(oidc.time, "time", lambda: now[0])
+    monkeypatch.setattr(oidc.time, "monotonic", lambda: now[0])
     p.idp.sign_with = (_rsa(), None, "RS256")                         # a key the provider never publishes
     for _ in range(4):
         p.c.cookies.clear()
@@ -319,6 +337,24 @@ def test_a_kid_less_token_that_keeps_failing_makes_one_refetch_not_a_loop(panel,
     assert refused(sign_in(p)) == "token"
     assert p.idp.jwks_reads == reads + 2
     assert not signed_in(p)
+
+
+def test_a_failed_refetch_keeps_the_cached_keys(panel):
+    p = panel()
+    p.idp.published, p.idp.kid = [(p.idp.key, None)], None
+    sign_in(p)
+    reads = p.idp.jwks_reads
+    old = p.idp.key
+    p.idp.sign_with = (_rsa(), None, "RS256")                         # a key the provider never publishes
+    main.app.state.oidc._http = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda r: httpx.Response(500) if str(r.url).endswith("/jwks") else p.idp.handle(r)))
+    p.c.cookies.clear()
+    assert refused(sign_in(p)) == "provider"                          # the refetch failed (a 500)
+    main.app.state.oidc._http = httpx.AsyncClient(transport=httpx.MockTransport(p.idp.handle))
+    p.idp.sign_with = (old, None, "RS256")
+    p.c.cookies.clear()
+    assert sign_in(p).headers["location"] == "/" and signed_in(p)     # the old key still checks it
+    assert p.idp.jwks_reads == reads                                  # without reading the keys again
 
 
 def test_a_verified_email_in_an_allowed_domain_is_let_in(panel):
@@ -779,3 +815,37 @@ def test_a_long_subject_from_the_provider_is_told_apart_through_the_real_callbac
         assert sign_in(p).headers["location"] == "/"
     stored = [s for s in p.store.setting("auth_sessions").values() if s.get("sub", "").startswith("xxx")]
     assert len(stored) == 2 and len({s["pid"] for s in stored}) == 2 and all(len(s["sub"]) == 120 for s in stored)
+
+
+def test_a_person_whose_sessions_have_all_run_out_is_not_found_and_nothing_is_logged(panel):
+    p = panel()
+    sign_in(p)
+    old = p.auth.new_session("old", user="Gone", sub="sub-gone")
+    s = p.store.setting("auth_sessions")
+    s[auth._sha(old)]["created"] -= (auth.SESSION_DAYS + 1) * 86400
+    p.store.set_setting("auth_sessions", s)
+    gone = auth.Auth.person_id(s[auth._sha(old)])
+    assert p.c.post("/api/auth/signout_person", json={"person": gone}).status_code == 404
+    assert auth._sha(old) in p.store.setting("auth_sessions")         # an expired row is left for new_session to prune
+
+
+def test_the_event_names_who_was_signed_out_and_by_whom_and_no_subject(panel):
+    p = panel()
+    sign_in(p)
+    _other(p, "Ann", "sub-ann-secret-id")
+    me = next(x["name"] for x in p.c.get("/api/auth/people").json()["people"] if x["you"])
+    assert p.c.post("/api/auth/signout_person", json={"person": _id(p, "Ann")}).status_code == 200
+    text = " ".join(str(e) for e in p.store.events(20))
+    assert "of Ann were signed out by " + me in text and "sub-ann-secret-id" not in text
+
+
+def test_a_token_with_only_a_subject_and_groups_is_not_shown_by_its_subject(panel):
+    p = panel()
+    p.idp.drop = {"preferred_username", "email", "email_verified"}
+    p.idp.claims = {"sub": "provider-subject-1234"}                   # only `sub` and the groups remain
+    assert sign_in(p).headers["location"] == "/"
+    people = p.c.get("/api/auth/people").json()["people"]
+    assert [x["name"] for x in people] == ["an account with no name"]
+    assert "provider-subject-1234" not in str(people)
+    assert people[0]["you"] and "name" in people[0]
+    assert next(iter(p.store.setting("auth_sessions").values()))["sub"] == "provider-subject-1234"   # kept inside

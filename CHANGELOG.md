@@ -16,6 +16,12 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ### Added
 
+- **Events note who opened the robot video** (#211): *robot video: front camera opened by …*, at most once per
+  person per camera per 10 minutes. It names the account when you sign in with OIDC; with the password it says someone
+  signed in with the password. No token, key, address or serial is in it.
+- **End one person's sessions** (part of #217): Settings → Access lists who is signed in, grouped by person, with a
+  button that signs that person out and leaves everyone else in. Someone removed from the allowed group at the
+  identity provider keeps their session for up to 30 days unless you do this; the docs now say so.
 - **Start a plan part-way through**: the start confirmation on Live has **Start at**, to finish a mow that was stopped
   (Stop and Return to dock end the plan, so Resume no longer applies): the beginning, or a percentage you type, filled
   in with how far the robot said it got when the newest run was that plan and ended early. The start point goes to the robot the way
@@ -23,16 +29,9 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
   and the AI assistant's command tool still start at the beginning; a program with an API token can ask for a start
   point through `POST /api/control/send` (`args.start_percent`), under the same strict checks as any start it asks for.
 
-- **End one person's sessions** (part of #10): Settings → Access lists who is signed in, grouped by person, with a
-  button that signs that person out and leaves everyone else in. Someone removed from the allowed group at the
-  identity provider keeps their session for up to 30 days unless you do this; the docs now say so.
-
-- **Events note who opened the robot video** (#31): *robot video: front camera opened by …*, at most once per person
-  per camera per 10 minutes. It names the account when you sign in with OIDC; with the password it says someone
-  signed in with the password. No token, key, address or serial is in it.
 - **An optional Bluetooth route behind the panel's one doorway** (part of #73): off by default (`ble_enabled`) and
   with no Bluetooth driver yet, so nothing changes for anyone. It is only a second path for run commands and reads
-  when the cloud is down; map writes, `cmd_vel` and the camera keep-awake never use it. See ADR 0014.
+  when the cloud is down; map writes, `cmd_vel` and the camera keep-awake never use it. See ADR 0015.
 
 ### Changed
 
@@ -61,6 +60,30 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ### Fixed
 
+- **OIDC sign-in copes with a straight swap of a provider's `kid`-less signing key** (#209). When the ID token's
+  signature fails and it names no key, the panel now re-reads the provider's keys once (at most every 30 seconds)
+  and tries again, instead of refusing everyone until the hourly refresh. A provider that publishes the old and new
+  `kid`-less keys side by side is not covered.
+- **OIDC sign-in no longer asks a provider that is down on every attempt** (#207). A failed read of the provider's
+  configuration is remembered for 5 seconds, so a burst of sign-in starts during an outage makes one outbound request
+  instead of one each.
+- **A malformed OIDC endpoint is a refusal, not a crash.** A provider endpoint such as `https://[` is now refused as
+  a provider error instead of a 500, and a malformed `OIDC_ISSUER` gives a clean configuration error instead of a
+  traceback.
+- **Signing in to another Yarbo account can no longer change the robot's serial in the middle of a map or settings
+  write** (#213). The check that drops a serial the new account doesn't list now waits until the write has
+  finished, as it already did while a run is open. The serial is dropped on the same event loop the writer's lock is
+  on, so a write that starts just as the check decides can no longer publish to the wrong topic, and the cloud refuses
+  to publish when it has no serial.
+- **An installed copy (pip / uv) now has its bundled catalog, web UI and Help pages** (#215). The wheel carries
+  them under `app/_data/`; `PANEL_DATA_ROOT` can point at another copy. Checkouts and the container are unchanged.
+  The wheel leaves out `web/vendor/`, so the installed map needs MapLibre, three.js and the Agora SDK added to
+  `app/_data/web/vendor/` (or under `PANEL_DATA_ROOT`), fetched as the `Dockerfile` does, with their notices. The
+  panel logs which copy it reads at startup and warns when `PANEL_DATA_ROOT` has no `catalog/` or `docs/user/`.
+  A stray `app/_data/` in a checkout is now git- and Docker-ignored.
+- **A head swap ends the run.** A run carried on through a swap from one head to the next, recorded as the head it
+  started with, so a mower run could take in a module change and the snow blower's driving after it. A head change
+  now ends the open run as "head changed", and the driving with the new head is a run of its own.
 - **A run is named after its plan.** A run's plan name (in `/api/runs` and the AI assistant's run tools) was the
   robot's status text at the start of the run, such as "Goal canceled" or a route error's advice, and never the plan.
   It now comes from the robot's plan list, matched on the plan in progress, so a run without a plan has none. Runs
@@ -81,29 +104,10 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
   `Infinity`, which is not JSON: the browser dropped that whole `pose` event of `/api/stream`. Such a sample is now no
   position, the other values go out as null, and the `status` event is cleaned the same way.
 
-- **OIDC sign-in survives a key rotation at a provider that publishes keys without a `kid`** (#13). When the ID
-  token's signature fails and it names no key, the panel now re-reads the provider's keys once (at most every 30
-  seconds) and tries again, instead of refusing everyone until the hourly refresh.
-
-- **An installed copy (pip / uv) now has its bundled catalog, web UI and Help pages** (#9). The wheel carries them
-  under `app/_data/`; `PANEL_DATA_ROOT` can point at another copy. Checkouts and the container are unchanged.
-
-- **Signing in to another Yarbo account can no longer change the robot's serial in the middle of a map or settings
-  write** (#66). The check that drops a serial the new account doesn't list now waits until the write has finished,
-  as it already did while a run is open.
-- **A map or settings write that starts just as that check drops the serial can no longer publish to the wrong
-  topic** (#94). The serial is now dropped on the same event loop the writer's lock is on, and the cloud refuses to
-  publish without one.
-
 ### Documented
 
-- **Behind a TLS proxy, send `X-Forwarded-Proto: https`** (#14). Without it the password sign-in cookie isn't
+- **Behind a TLS proxy, send `X-Forwarded-Proto: https`** (#205). Without it the password sign-in cookie isn't
   Secure. The reverse-proxy note in Settings help and `.env.example` now say so, and a test pins the behaviour.
-
-- **OIDC sign-in no longer asks a provider that is down on every attempt** (#11). A failed read of the provider's
-  configuration is remembered for 5 seconds, so a burst of sign-in starts during an outage makes one outbound request
-  instead of one each.
-
 
 ## 0.20.3 — 2026-11-23
 

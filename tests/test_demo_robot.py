@@ -98,6 +98,51 @@ def test_replies_parse_through_the_recorder(tmp_path):
     assert r.t["lon"] == pytest.approx(geo.to_lonlat(dr.REF, r.t["x"], r.t["y"])[0])
 
 
+def test_a_head_swap_mid_run_ends_the_run_and_the_next_drive_is_a_run_of_its_own(tmp_path):
+    """The mower head comes off during a run and the snow blower goes on: the run so far ends as "head changed",
+    recorded with the mower, and the driving after it is a new run with the snow blower. A message that names no
+    head changes nothing, and neither does one that names a head the panel can't read."""
+    r = _recorder(tmp_path)
+    t0 = 1_800_000_000.0
+    robot = dr.DemoRobot(t0, plan_id=2, progress=0.0, speed=2.0)
+    shot, head = robot.snapshot, {"now": 5}
+
+    def with_head(now, full=True):
+        s = shot(now, full=full)
+        if head["now"] == "none":
+            s.pop("HeadMsg", None)                       # this message names no head
+        else:
+            s.setdefault("HeadMsg", {})["head_type"] = head["now"]
+        return s
+    robot.snapshot = with_head
+    t = dr.DemoTransport(dr.DEMO_SN, r._handle, robot)
+    t.connected = True
+    t.tick(t0)
+    t.request("read_gps_ref")
+    now = t0
+
+    def drive(seconds):
+        nonlocal now
+        for _ in range(seconds):
+            now += 1.0
+            t.tick(now)
+    drive(120)
+    first = r.run_id
+    assert first is not None and r.store.run(first)["head_type"] == 5
+    for unread in ("none", 5.0, None):                   # not a head change: no head named, or not a whole number
+        head["now"] = unread
+        drive(20)
+        assert r.run_id == first and r.store.run(first)["ended"] is None
+    head["now"] = 1
+    drive(60)
+    runs = r.store.runs()
+    assert len(runs) == 2
+    old, new = r.store.run(first), r.store.run(r.run_id)
+    assert old["end_reason"] == "head changed" and old["head_type"] == 5 and old["ended"]
+    assert new["id"] != first and new["head_type"] == 1 and new["ended"] is None
+    assert any(e["kind"] == "run_ended" and "head changed" in e["detail"] for e in r.store.events(50))
+
+
 def test_a_short_mow_records_a_run_inside_the_lawns(tmp_path):
     """Front lawn from the dock and back, at twice the speed, fed straight into the recorder."""
     r = _recorder(tmp_path)

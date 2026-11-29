@@ -43,9 +43,10 @@ These come on top of the rules below, which apply to everyone.
   guess what a maintainer wants.
 - **One change per PR.** No drive-by refactors, renames, reformatting or "tidying" of code you didn't need to touch.
   A small diff is reviewed faster and is more likely to be merged.
-- **Never invent robot behaviour.** Commands, payloads, field meanings, units and state codes come from a capture of
-  the official app or from `docs/dev/`. If what you need isn't there, the answer is a "capture needed" issue, not a
-  plausible guess.
+- **Never invent robot behaviour.** Commands, payloads, field meanings, units and state codes come from `docs/dev/`,
+  which records each fact's source: a capture of the official app, or a **[static read]** of its code (ADR 0014).
+  If what you need isn't there, the answer is a "capture needed" issue, or a static read documented in `docs/dev/`
+  first, not a plausible guess.
 - **Never weaken a check to make it pass.** Don't edit `tests/test_guards.py`, loosen an assertion, add a `skip`,
   or widen an allowlist unless the issue asks for exactly that. A failing guard test means the change is wrong.
 - **Never touch a real robot.** Develop and test against the demo (`DEMO=1`) and the fakes in `tests/`. Don't run
@@ -109,12 +110,15 @@ the command to `READ_ONLY_COMMANDS` in `app/commands.py` (named `get_`/`read_`, 
 with a comment saying why nothing on the robot changes) and describe its reply in `docs/dev/protocol.md`. Parse it in
 `app/recorder.py` or `app/telemetry.py`, tolerating missing fields. Test with a fake reply.
 
-**Send a new command to the robot** (a map write, a setting, a run command). Only from a capture of the official app;
-link it in the PR. Document the payload and the capture in `docs/dev/map-writes.md` (writes) or
+**Send a new command to the robot** (a map write, a setting, a run command). Only from a capture of the official app
+or a documented static read of its code (ADR 0014); link the capture or the `docs/dev/` lines in the PR. Document the
+payload and its source (the capture, or the static read with the app version) in `docs/dev/map-writes.md` (writes) or
 `docs/dev/protocol.md` (run commands) first. Writes go through `app/mapwrite.py` (`WRITE_COMMANDS`) or
 `app/areasettings.py`, are serialised, read back, compared and put back on a mismatch. Run commands go in
 `control.CATALOGUE` and through `control.check`, with any new interlock failing closed. Remove the line from
-`docs/user/not-yet.md`. Expect a maintainer to test it on a real robot before merging.
+`docs/user/not-yet.md`. Expect a maintainer to test it on a real robot before merging: a write is replayed against a
+harmless test object first, and for a write known only from a static read that replay is the first proof the robot
+accepts it.
 
 **Add an API route.** Add it to `app/main.py`. Paths under `/api/` are locked behind sign-in automatically; never add
 to `OPEN_PATHS`. A route that changes the password or tokens needs a person's session (`_person`). A new route that
@@ -139,8 +143,10 @@ labels with tooltips, works at phone width. Regenerate the screenshots.
 ## Rules
 
 ### Safety
-- **No new robot command without a capture from the official app or SDK.** Never guess a command or a payload.
-  Formats and where they came from go in `docs/dev/protocol.md` or `docs/dev/map-writes.md` first.
+- **No new robot command without a capture from the official app or SDK, or a static read of the official app's
+  code (ADR 0014).** Never guess a command or a payload. Formats and where they came from go in
+  `docs/dev/protocol.md` or `docs/dev/map-writes.md` first; static-read lines are marked **[static read]** with the
+  app version, and the repo takes facts only, never the app's code, keys or assets.
 - `cmd_vel` (manual driving) stays blocked everywhere. A new read goes in `READ_ONLY_COMMANDS`
   (`app/commands.py`), and a request that only computes goes in `COMPUTE_ONLY` too.
 - Only `app.control.Controller.send()` (run commands) and `app.mapwrite.MapWriter` (map and settings writes) send
@@ -227,3 +233,4 @@ Don't "fix" these; each is how the robot behaves or a choice made on purpose.
 | Guard | A rule that acts during a run (person seen → pause, rain → dock) |
 | Draft | Map Studio's server-side copy of the map being edited, shared by everyone using the panel |
 | Capture | A recording of the official app's commands, made with Map Studio → Record an app edit |
+| Static read | A fact read from the official app's code without running it, marked **[static read]** in `docs/dev/` (ADR 0014) |

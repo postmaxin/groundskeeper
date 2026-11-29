@@ -1,12 +1,12 @@
-# 0014. Bluetooth (BLE) local control as an optional, off-by-default transport
+# 0015. Bluetooth (BLE) local control as an optional, off-by-default transport
 
 - **Status:** Proposed
 - **Date:** 2026-11-13
-- **Links:** 0007, 0011, 0002, 0004, #150 (upstream), fork #73
+- **Links:** 0007, 0011, 0002, 0004 (superseded by 0014), #150 (upstream), fork #73
 
 > **Fork draft, not agreed upstream.** This is the fork's proposal, written to answer 0011. 0011 asks for the ADR to
 > be agreed in upstream #150 before any code, so this stays in the fork until it has been tested on a real robot and
-> taken to that issue. Until then 0007 stays Accepted: it would be marked `Superseded by 0014` only in the PR that
+> taken to that issue. Until then 0007 stays Accepted: it would be marked `Superseded by 0015` only in the PR that
 > upstream agrees. No code follows from this page yet.
 
 ## Context
@@ -57,6 +57,9 @@ BLE route and expects the same refusal. The route never opens a raw write door a
 drive, joystick or Bluetooth mapping-drive flows. Nothing from those flows is captured for replay.
 
 ### How it honours 0004
+0004 is now Superseded by 0014 (a write may also come from a static read of the official app, proved, read back and
+undone). 0014 does not replace this ADR's BLE-specific capture prerequisites (framing captures before code, and
+separate captures for the BLE write encodings): they stay as written below.
 Writes come only from captures read back as before. The app encodes five topics as protobuf over BLE, where the
 cloud path sends JSON. Four are persistent map writes (`save_clean_area`, `save_pathway`, `save_deadend`,
 `save_sidewalk`): their BLE encodings are different writes, and each needs its own capture, its own entry in

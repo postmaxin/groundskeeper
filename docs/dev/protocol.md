@@ -229,7 +229,7 @@ What the app's code adds **[static read]**:
 ## Bluetooth (BLE) link (not used by the panel)
 
 The panel is cloud only (ADR 0007) and sends nothing over Bluetooth. This section records how the official app's
-Bluetooth link to the robot works, so a future route (draft ADR 0014, fork only) starts from known framing. It comes
+Bluetooth link to the robot works, so a future route (draft ADR 0015, fork only) starts from known framing. It comes
 from a static read of the Android app, not from a capture: nothing was sent to a robot. Every number marked **to
 confirm** is a literal the decompiler may have shown doubled (Dart tags small integers), and waits for an HCI capture.
 
@@ -295,8 +295,9 @@ The robot's cameras are not served on the LAN. The robot publishes each camera t
 phone app joins as a viewer with a token it asks Yarbo's cloud for. The panel uses this route (`design.md` §13)
 for the Cameras tile. Evidence is a recorder that has run daily against one robot and a live check of the
 token request, not a stored capture of the app, so each line is marked **[observed]** (seen working in that recorder or
-check, with no capture to link) or **[unconfirmed]**. Nothing here is **[captured]**; the maintainers' rule is that
-robot behaviour comes from a capture of the official app, so a capture is still wanted for the observed lines.
+check, with no capture to link) or **[unconfirmed]**. Nothing here is **[captured]**. A static read can show what the
+app sends (ADR 0014), but what the robot does in reply needs evidence from traffic, so a capture is still wanted for
+the observed lines.
 No value here is real; serials, tokens, keys and salts are synthetic or shortened.
 Lines marked **[static read]** say what the official app's code does (see Access control), not what was seen.
 

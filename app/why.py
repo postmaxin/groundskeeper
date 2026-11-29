@@ -145,6 +145,10 @@ def from_end(end: str | None) -> dict | None:
     if end == "recorder restarted":
         return reason("panel_restart", "The panel restarted during the run", "Nothing to fix: the robot carried on",
                       end, "#events", "info", "run")
+    if end == "head changed":
+        return reason("head_changed", "The head was changed during the run",
+                      "Nothing to fix: what the robot did after the swap is a run of its own", end, "#events", "info",
+                      "run")
     if end == "paused, not resumed":
         return reason("not_resumed", "The run was paused and never resumed",
                       "Resume sooner next time: a long pause ends the run", end, "#live", "warn", "run")
