@@ -175,7 +175,7 @@ class OIDC:
         self._http = http or httpx.AsyncClient(timeout=10, follow_redirects=False)
         self._config: dict | None = None
         self._config_at = 0.0
-        self._config_failed: tuple[float, OIDCError] | None = None    # when the last read failed, and why
+        self._config_failed: tuple[float, str, str] | None = None     # when the last read failed: code, detail
         self._config_lock = asyncio.Lock()                # one read at a time: a burst of starts makes one request
         self._jwks: dict | None = None
 
@@ -203,11 +203,11 @@ class OIDC:
                 return self._config
             failed = self._config_failed
             if failed and 0 <= time.time() - failed[0] < DISCOVERY_FAIL_S:
-                raise OIDCError(failed[1].code, str(failed[1])) from None      # answered from memory, no request
+                raise OIDCError(failed[1], failed[2]) from None      # answered from memory, no request
             try:
                 return await self._read_config()
             except OIDCError as exc:
-                self._config_failed = (time.time(), exc)
+                self._config_failed = (time.time(), exc.code, str(exc))
                 raise
 
     async def _read_config(self) -> dict:
