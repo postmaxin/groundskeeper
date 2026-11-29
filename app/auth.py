@@ -193,6 +193,15 @@ class Auth:
             self.store.set_setting("auth_sessions", sessions)
         return True
 
+    def session_who(self, token: str | None) -> tuple[str, str]:
+        """Who a live session is, for the Events list: (a key that is the same person's every time, a name to show).
+        An OIDC session has the provider's `sub` and display name; a password session has no name, so it is the one
+        shared sign-in. With sign-in off there is no session: the same shared label."""
+        s = self._sessions().get(_sha(token)) if isinstance(token, str) and token else None
+        if s and s.get("sub"):
+            return "sub:" + s["sub"], s.get("user") or "a signed-in account"
+        return "password", "someone signed in with the password"
+
     def end_session(self, token: str | None) -> None:
         sessions = self._sessions()
         if token and sessions.pop(_sha(token), None) is not None:

@@ -4,7 +4,7 @@ second line sorts the index. Pages are read from disk on each request, so editin
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from .paths import ROOT
 PAGES = ROOT / "docs" / "user"
 CHANGELOG = ROOT / "CHANGELOG.md"
 # Pages kept elsewhere in the repo, shown in Help too: id -> (file, order in the index).

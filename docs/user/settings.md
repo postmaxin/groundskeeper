@@ -64,6 +64,11 @@ someone else on your network cannot claim the panel before you do. Sessions last
 - **Behind a reverse proxy** (for https or a hostname): set `PANEL_URL` to the address people open, so changes
   from the pages are accepted. Also set `FORWARDED_ALLOW_IPS` to the proxy's address, so the limit on wrong
   passwords counts each visitor rather than the proxy as a whole.
+  **The proxy that ends TLS must send `X-Forwarded-Proto: https`** (Caddy and Traefik do by default; in nginx add
+  `proxy_set_header X-Forwarded-Proto $scheme;`). The panel talks plain http to the proxy, so that header is how it
+  knows people are on https. Without it the password sign-in cookie is not marked Secure, and a browser will send
+  it over plain http too. With OpenID Connect the https `PANEL_URL` covers this for the OIDC cookies, but a
+  password sign-in still needs the header. In Kubernetes, put `FORWARDED_ALLOW_IPS` under `env` in the chart's values.
 - **Other web apps on the same host:** browsers send the panel's sign-in cookie to every port of that host. If you
   run apps there that you don't trust, give the panel its own hostname.
 - `/health` stays open for Docker and uptime checks. It reports the version, whether the robot is reachable and
@@ -109,6 +114,13 @@ Settings page, so nobody who is signed in can widen who may sign in:
   group keeps their access until their session runs out, up to 30 days after they signed in.** To end it now, use
   **Sign out** next to their name under Settings → Access → Who is signed in (or **Sign out everywhere**, which
   signs out everyone). The event log names who signed in, and anyone turned away.
+- **A provider that rotates its signing key.** If the provider's key has no key ID (`kid`) and it rotates the key, the
+  panel notices a signature that no longer checks, re-reads the provider's keys and tries once more, so sign-in keeps
+  working. It does this at most once every 30 seconds.
+- **A provider that is down.** The panel reads the provider's configuration when someone starts a sign-in. If that
+  fails, it remembers the failure for 5 seconds and answers further attempts from memory (the sign-in page says the
+  provider is unavailable); the next attempt after that asks again, so sign-in works again soon after the provider
+  does.
 - **Locked out because the provider is down or wrong?** This can only happen once you turned the password off.
   Remove `PANEL_PASSWORD=off` from the panel's environment (or set it to anything else) and restart the panel: the
   password form is back, and your old password works again. If you never set one, the panel's log
