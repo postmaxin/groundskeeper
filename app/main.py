@@ -321,7 +321,7 @@ async def auth_oidc_callback(request: Request):
             a.store.event("auth", f"an account at {o.settings.name} that is not allowed tried to sign in "
                                   f"(subject {exc.sub}; it calls itself {exc.user!r})")
         return _back_to_sign_in(exc.code, exc.spent)
-    token = a.new_session(request.headers.get("user-agent", ""), user=who["user"], sub=who["sub"])
+    token = a.new_session(request.headers.get("user-agent", ""), user=who["user"], sub=who["subject"])
     a.store.event("auth", f"{who['user']} signed in with {o.settings.name} (subject {who['sub']})")
     resp = _set_session(RedirectResponse(who["next"], status_code=303), request, token, o.settings.panel)
     resp.delete_cookie(oidc_mod.COOKIE, path=oidc_mod.COOKIE_PATH)

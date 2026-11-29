@@ -702,3 +702,14 @@ def test_two_subjects_that_share_their_first_120_characters_are_two_people(panel
     assert ids["One"] != ids["Two"]
     assert p.c.post("/api/auth/signout_person", json={"person": ids["One"]}).json()["ended"] == 1
     assert not signed_in(SimpleNamespace(c=one)) and signed_in(SimpleNamespace(c=two))
+
+
+def test_a_long_subject_from_the_provider_is_told_apart_through_the_real_callback(panel):
+    a, b = "x" * 120 + "-one", "x" * 120 + "-two"
+    p = panel()
+    sign_in(p)
+    for sub in (a, b):
+        p.idp.claims = {"sub": sub}
+        assert sign_in(p).headers["location"] == "/"
+    stored = [s for s in p.store.setting("auth_sessions").values() if s.get("sub", "").startswith("xxx")]
+    assert len(stored) == 2 and len({s["pid"] for s in stored}) == 2 and all(len(s["sub"]) == 120 for s in stored)
