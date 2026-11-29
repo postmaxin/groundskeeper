@@ -59,7 +59,7 @@ def test_only_known_modules_publish_to_the_robot():
 
 
 def test_only_the_link_reaches_the_cloud_publish():
-    users = {rel(p) for p in APP if re.search(r"\b(cloud|ble)\.publish\b", read(p))}   # ble: ADR 0012
+    users = {rel(p) for p in APP if re.search(r"\b(cloud|ble)\.publish\b", read(p))}   # ble: ADR 0014
     extra = users - CLOUD_PUBLISH_USERS
     assert not extra, (f"{sorted(extra)} reach cloud.publish directly; commands go Controller/MapWriter → "
                        "app.link.RobotLink (AGENTS.md → Safety)")
@@ -106,7 +106,7 @@ WRITE_DOOR = {"app/link.py": None, "app/ops.py": {"Ops.__init__"}}
 def test_only_the_controller_sends_commands_through_the_link():
     for p in APP:
         allowed = COMMAND_USES.get(rel(p), set())
-        for attr in ("command", "acommand"):         # acommand: the awaitable form, which may go by BLE (ADR 0012)
+        for attr in ("command", "acommand"):         # acommand: the awaitable form, which may go by BLE (ADR 0014)
             bad = [(f, n) for f, n in _uses(p, attr) if allowed is not None and f not in allowed]
             assert not bad, (f"{rel(p)} uses .{attr} at {bad}: only Controller.send sends run "
                              "commands, through app.link.RobotLink (AGENTS.md → Safety)")

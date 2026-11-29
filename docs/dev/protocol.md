@@ -28,6 +28,14 @@ pass=JWT`. Legacy broker: `user=JWT, pass=""`. Hosts come from the unauthenticat
 detection, obstacle handling, wireless charging and the read requests. **It has no map, plan or schedule writes and
 no manual drive.** Those are learned by watching the official app on `snowbot/{SN}/app/#`.
 
+**Run command payloads** (the SDK's `modules.py`): `start_plan {"id": <plan id>}`, and
+`start_plan {"id": <plan id>, "percent": <whole number>}` to start part-way through the plan
+(`start_plan(plan_id, start_percent)`; the SDK adds `percent` only when it is above 0). A capture of the official app
+showed `percent` on its `start_plan` too, equal to the one in the `preview_plan_path` just before. The panel sends
+`percent` 1 to 99 only (`control.START_PERCENT_MAX`). **Not yet shown on a robot from the panel:** how the robot
+measures the percent (area or route length) and what it reports as plan progress after such a start.
+`cmd_recharge {"cmd": 2}`; `pause`, `resume` and `stop` take `{}`.
+
 ## Message format
 
 - **Requests:** `snowbot/{SN}/app/{cmd}`, payload `zlib.compress(json.dumps({...}))`.
@@ -63,6 +71,18 @@ The local rows below are what earlier firmware showed.
 Re-check after any firmware update whether the local broker accepts a connection on 1883.
 
 **The phone app talks to the robot through the cloud broker, even on the home Wi-Fi.**
+
+Lines marked **[static read]** on this page come from the official Android app's code (version 3.19.10, compared with
+3.19.7), read without running it: nothing was sent to a robot and none of it is a capture. They say what the app is
+written to do, not what a robot was seen to do.
+
+**The official app's other routes** **[static read]**, the same in 3.19.7 and 3.19.10: besides the cloud broker it has
+a Rover Hotspot mode, in which the phone joins the robot's own Wi-Fi access point and speaks MQTT to a fixed address
+on it, port 1883, and a Bluetooth (BLE GATT) link to the rover that carries the same command names. Neither is the
+home-network broker that V3.14.4x closed, which the app never used. In 3.19.10 a publish goes over Bluetooth only when
+a new link watchdog says the link can deliver it now, and through the cloud otherwise; 3.19.7 used Bluetooth whenever
+the rover was connected over it. Neither route has been tried from the panel, which stays cloud only (ADR 0007);
+Bluetooth is open to contributors under ADR 0011.
 
 ## Read commands
 
@@ -187,10 +207,29 @@ cameras only while someone sends it: with `smart_vision_control` on and no keep-
 switches the cameras off when it goes to the background. The panel sends it only for the Cameras tile, state 1 only,
 through the controller like any command, at most 15 min per press of play (design.md §13).
 
+What the app's code adds **[static read]**:
+
+- **Keep-awake.** In 3.19.10 a timer sends `set_working_state {"state":1}` every 4 s for as long as the app's MQTT
+  session is connected or the phone is linked over Bluetooth, on every screen, and the app sends one more on each
+  `heart_beat` with `working_state` 0. It goes through the cloud when connected, else over Bluetooth, else not at
+  all. It is the app's only wake command. 3.19.7 had no fixed timer: it sent the wake, throttled, on robot messages
+  and on heartbeats.
+- **The app's assistant ("Yarbie")**, new in 3.19.10, can send `cmd_vel` (spoken "move forward", "turn", "back up",
+  repeated every 200 ms), `start_plan` with a start percent, `stop`, `cmd_recharge`, `light_ctrl`, `cmd_buzzer`,
+  `set_sound_param`, `mower_speed_cmd {"state": n}`, a blade-height command, `correct_map` and `set_working_state`.
+  So a `cmd_vel` or `start_plan` seen on the robot's `app/` topics need not come from a person's joystick or plan
+  screen. Whether the assistant is switched on for every user is not known. The panel still never sends `cmd_vel`
+  (ADR 0002).
+- **Calibration status.** 3.19.10 listens on `snowbot/{SN}/device/odc_calib_state` for `{state, code}`, where `state`
+  can be `"rejected"` and `code` can be `"BUSY"`. What it calibrates is not confirmed, and no robot has been seen
+  sending it. While the Bluetooth link is up, it is one of three device topics the app still takes from the cloud
+  (with `data_feedback` and `ota_feedback`).
+- 3.19.10 adds and removes no `app/` command names, and its telemetry protobuf schema is the same as 3.19.7's.
+
 ## Bluetooth (BLE) link (not used by the panel)
 
 The panel is cloud only (ADR 0007) and sends nothing over Bluetooth. This section records how the official app's
-Bluetooth link to the robot works, so a future route (draft ADR 0012, fork only) starts from known framing. It comes
+Bluetooth link to the robot works, so a future route (draft ADR 0014, fork only) starts from known framing. It comes
 from a static read of the Android app, not from a capture: nothing was sent to a robot. Every number marked **to
 confirm** is a literal the decompiler may have shown doubled (Dart tags small integers), and waits for an HCI capture.
 
@@ -259,6 +298,7 @@ token request, not a stored capture of the app, so each line is marked **[observ
 check, with no capture to link) or **[unconfirmed]**. Nothing here is **[captured]**; the maintainers' rule is that
 robot behaviour comes from a capture of the official app, so a capture is still wanted for the observed lines.
 No value here is real; serials, tokens, keys and salts are synthetic or shortened.
+Lines marked **[static read]** say what the official app's code does (see Access control), not what was seen.
 
 **Switching the view on.** The app publishes `smart_vision_control {"state":1}` on
 `snowbot/{SN}/app/smart_vision_control` over the cloud broker (see the table above). The reply is "Smart vision
@@ -272,6 +312,10 @@ That is why a client sends only `{"state":1}`: the panel's controller refuses an
 with the same robot-online and route checks as pause, stop and dock. Only a person at the panel can send it (not
 tokens, the MCP server, the scheduler or the guards), and only through the cloud broker, the panel's only route
 (`ON_ONLY` in `app/link.py`).
+
+**[static read]** The app sends `{"state":1}` when its camera screen opens and when it comes back from the
+background, without waiting for the reply, and `{"state":0}` when the screen closes and when the app goes to the
+background.
 
 **Token request.** An authenticated POST to the cloud's *robot service*, a different host from the `data-api.yarbo.ai`
 used for sign-in and broker discovery: an AWS API Gateway stage,
@@ -302,6 +346,12 @@ Authorization: Bearer <jwt>
 - **Lifetime is not known** **[unconfirmed]**: the recorder fetches once per session and has not seen one expire.
 - **Auth failures** **[observed]**: HTTP 401, and HTTP 200 with a body `code` of `A0230` (seen when every session was
   invalidated at once). A client should refresh its sign-in once and retry once.
+- **What the official app sends** **[static read]**, the same in 3.19.7 and 3.19.10: one request with
+  `"channel_name": "<SN>_*"` (a wildcard), `uid` as a decimal string and `"update_key": false`, then it joins all
+  four camera channels with that one token. Whether the cloud grants a wildcard token to another client is
+  **[unconfirmed]**; the recorder's one token per channel is what has been seen working.
+- **Retries** **[static read]**: 3.19.10 makes up to 3 attempts, 400 ms apart, then tells the user they have no
+  access to Smart Vision. 3.19.7 made one.
 
 **Channels and uid.**
 
@@ -310,6 +360,8 @@ Authorization: Bearer <jwt>
   (one token) is **[unconfirmed]** and treated as stale.
 - `uid` must be non-zero. **The robot publishes as uid 1**, so a viewer must use another non-zero uid.
   **[observed]** The recorder uses a fixed base plus a camera index.
+- The app picks a random uid below 9,999,999 when the screen opens, and a new one, with a new token, when it comes
+  back from the background. **[static read]**
 - Which camera is which on the robot depends on the head fitted: `middle` is the front camera and what it sees
   changes with the head module. **[unconfirmed]** beyond the recorder's mower and leaf-blower use.
 
@@ -317,6 +369,8 @@ Authorization: Bearer <jwt>
 
 - The stream is encrypted. The recorder uses AES-128-GCM2 (Agora mode 7), with `key` as received and `salt`
   **base64-decoded to bytes** (the response carries it as base64 text).
+- The app's code does the same **[static read]**: mode 7, `key` as received (not hex-decoded), `salt`
+  base64-decoded to 32 bytes. With either one empty, it joins without turning encryption on.
 - **A viewer must join as a broadcaster (host) to get video; it need not publish anything.** **[observed]** with
   the browser SDK: joined as audience, the tile saw the robot in the channel but no video, as an audience member is
   invisible to the other users; joined as host with nothing published, video arrived within seconds with the app

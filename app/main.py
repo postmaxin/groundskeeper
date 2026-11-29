@@ -523,6 +523,18 @@ async def _ha_start_check(request: Request, plan_id) -> dict:
     return start
 
 
+def json_finite(v):
+    """v with every NaN or infinite float as null: json.dumps would write them bare, which is not JSON, and the
+    browser's JSON.parse would drop the whole event (#177)."""
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, dict):
+        return {k: json_finite(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [json_finite(x) for x in v]
+    return v
+
+
 @app.get("/api/stream")
 async def stream(request: Request):
     r = rec(request)
@@ -535,11 +547,12 @@ async def stream(request: Request):
             now = time.monotonic()
             if now >= next_status:
                 next_status = now + 1.5
-                yield f"event: status\ndata: {json.dumps(full_status(request))}\n\n"
+                yield f"event: status\ndata: {json.dumps(json_finite(full_status(request)), allow_nan=False)}\n\n"
             poses = r.poses_since(seq)
             if poses:
                 seq = poses[-1]["seq"]
-                yield f"event: pose\ndata: {json.dumps([{k: v for k, v in p.items() if k != 'seq'} for p in poses])}\n\n"
+                out = [{k: v for k, v in p.items() if k != "seq"} for p in poses]
+                yield f"event: pose\ndata: {json.dumps(json_finite(out), allow_nan=False)}\n\n"
             await asyncio.sleep(0.25)
 
     return StreamingResponse(events(), media_type="text/event-stream",
@@ -667,6 +680,15 @@ async def remove_plan(request: Request, pid: int, force: bool = False):
         raise HTTPException(404, str(exc))
     except mapwrite.WriteRefused as exc:
         raise HTTPException(409, str(exc))
+
+
+def _override(body: dict) -> bool:
+    """A soft check is overridden only by a JSON true: "false", 1 or "yes" are refused, never read as true."""
+    v = body.get("override", False)
+    if not isinstance(v, bool):
+        raise HTTPException(400, "override must be true or false")
+    return v
+
 
 
 @app.get("/api/cfd")
@@ -1394,7 +1416,7 @@ SETTINGS_DEFAULTS = {
     "webhook_url": None,
     "wifi_survey": "off",
     "robot_video_enabled": False,    # §13: the viewer's browser joins Agora; people only (POST /api/video/token)
-    "ble_enabled": False,            # ADR 0012: the optional Bluetooth route behind RobotLink; needs an adapter too
+    "ble_enabled": False,            # ADR 0014: the optional Bluetooth route behind RobotLink; needs an adapter too
     "metrics_enabled": False,        # #95: GET /api/metrics (Prometheus); people switch it on, tokens can't
 }
 
@@ -1847,7 +1869,7 @@ async def control_send(request: Request, body: dict = Body(...)):
     if body.get("confirm") is not True:
         raise HTTPException(400, "confirm: true is required")
     return await ops(request).controller.send(body.get("cmd", ""), body.get("args") or {}, actor=_actor(request),
-                                              override=bool(body.get("override")), wait="background")
+                                              override=_override(body), wait="background")
 
 
 @app.get("/api/control/log")
@@ -2057,12 +2079,15 @@ def _write_checks(request: Request, d: dict, issues: list, plan: dict) -> list[d
     on = bool(r.store.setting("map_write_enabled", False))
     cloud, no_write = ops(request).cloud.state, ops(request).link.why_no_writes()
     starting = ops(request).controller.start_settling()
+    # As the writer's own check (app/ops.py): only a planning value above 0 is a plan going. A negative one is the
+    # last plan's error code (WP005 is -12), which stays after the error is cleared in the app.
+    running = bool(r.run_id) or (t.get("planning") or 0) > 0
     checks = [
         ("Map writing switched on", on, "on" if on else "off (switch it on below)"),
         ("Yarbo cloud connected", not no_write, no_write or cloud),
         ("Robot online", snap_age is not None and snap_age < 120, f"last snapshot {snap_age} s ago" if snap_age else "no data"),
         ("Docked", (t.get("charging") or 0) > 0, "on the charger" if (t.get("charging") or 0) > 0 else "not on the charger"),
-        ("Idle", not (r.run_id or t.get("planning")), "a plan is running" if (r.run_id or t.get("planning")) else "idle"),
+        ("Idle", not running, "a plan is running" if running else "idle"),
         ("No start just sent", not starting, starting or "none"),
         ("Draft is valid", not errors, f"{len(errors)} error(s)" if errors else "no errors"),
         ("Draft starts from the robot's current map", not _draft_meta(request, d)["stale"],

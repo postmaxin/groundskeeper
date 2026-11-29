@@ -205,7 +205,7 @@ def area_params(aid: int) -> dict:
             "contract_dis": 0.0254, "current_blade_height": 25, "current_index": 0,
             "double_clean_params": {**clean, "route_angle": (angle + 90) % 180}, "edge_area_first": True,
             "edge_bypass_sw": True, "edge_circles": 1, "edge_direction_mode": 0, "en_trimmer": False,
-            "enable_clean_times_dis": False, "enable_explore": False, "first_clean_params": clean, "gap": 0.3,
+            "enable_clean_times_dis": False, "enable_explore": False, "first_clean_params": clean, "gap": SPACING,
             "id": aid, "m1pro_sensor_switch": 139, "move2area_max_offset": 2.0, "move2area_offset_count": {},
             "move2area_offset_enable": True, "move2area_step_offset": 0.1, "mower_ngz_edge_sw": True,
             "mower_target_height_count": 5, "ngz_expand_dis": 0.102, "parallel_angle_max": 90,
@@ -461,7 +461,7 @@ class DemoRobot:
                          "on_going_recharging": recharging if not working or mode in (RETURN, DOCKING) else 0,
                          "planning_paused": 0, "car_controller": working, "error_code": 0, "stuck": 0,
                          "obstacle": 0, "pedestrian": 0, "schedule_id": -1,
-                         "plan_msg": self.plan["name"] if working and self.plan else ""},
+                         "plan_msg": ""},              # status text, not the plan's name (robot-states.md)
             "WheelSpeedMSG": {"left": round(speed + (0.02 * r.random() if speed else 0), 3),
                               "right": round(speed + (0.02 * r.random() if speed else 0), 3),
                               "dist_left": round(self.odo, 2), "dist_right": round(self.odo + 0.7, 2)},

@@ -5,7 +5,81 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ## Unreleased
 
+### Security
+
+- **A command can no longer shorten the yard check's look-back.** A start or resume sent to `POST /api/control/send`
+  (or `/api/control/preview`) with `yard_minutes` in its `args` had "Yard clear (Frigate)" look back that long
+  instead of the minutes set in Settings → Run rules, so a program with an API token could start the robot moments
+  after a person or pet left the yard cameras. Something on camera at that moment was still seen. The window now
+  comes only from Settings; the guard's own resume keeps its longer one, held on the server. Starts from the panel,
+  the scheduler and an AI assistant never sent `yard_minutes` and work as before.
+
+### Added
+
+- **Start a plan part-way through**: the start confirmation on Live has **Start at**, to finish a mow that was stopped
+  (Stop and Return to dock end the plan, so Resume no longer applies): the beginning, or a percentage you type, filled
+  in with how far the robot said it got when the newest run was that plan and ended early. The start point goes to the robot the way
+  Yarbo's SDK sends it and faces every start check plus one of its own (a whole number from 0 to 99). Scheduled starts
+  and the AI assistant's command tool still start at the beginning; a program with an API token can ask for a start
+  point through `POST /api/control/send` (`args.start_percent`), under the same strict checks as any start it asks for.
+
+- **End one person's sessions** (part of #10): Settings → Access lists who is signed in, grouped by person, with a
+  button that signs that person out and leaves everyone else in. Someone removed from the allowed group at the
+  identity provider keeps their session for up to 30 days unless you do this; the docs now say so.
+
+- **Events note who opened the robot video** (#31): *robot video: front camera opened by …*, at most once per person
+  per camera per 10 minutes. It names the account when you sign in with OIDC; with the password it says someone
+  signed in with the password. No token, key, address or serial is in it.
+- **An optional Bluetooth route behind the panel's one doorway** (part of #73): off by default (`ble_enabled`) and
+  with no Bluetooth driver yet, so nothing changes for anyone. It is only a second path for run commands and reads
+  when the cloud is down; map writes, `cmd_vel` and the camera keep-awake never use it. See ADR 0014.
+
+### Changed
+
+- **Live on a phone, tidied** (an audit of the phone layout). The pinned run controls sit above the page bar instead
+  of over it, and the camera layout pins them too. Docked or idle there are no emergency buttons (none would do
+  anything) and no status card (the state and battery are in the top bar and the Control card's header). During a
+  run the Control card steps aside when the pinned controls and the status card already say everything. A missing
+  route is said once on Live, and Schedule's "Right now" names the reasons once. The map's imagery line no longer
+  shows over the camera picture. Lawn conditions folds to one line on a phone.
+- **The Control card shows only what the robot can do now.** Docked: the plan and Start. During a run: Pause (or
+  Resume, then the main button) and Return to dock, with Stop on a row of its own in the refusal colour, never next
+  to Start. Buttons the state rules out are left out instead of greyed. On a
+  phone during a run the emergency buttons are pinned to the bottom of the screen in one row.
+- **The start confirmation's checks are one line**: a green dot when they all pass, or how many pass with each failed
+  one spelled out; Show all opens the list. **Start at** is now The beginning or Part-way, a box you type the
+  percentage into, filled in from where the last run stopped. The button says what it sends ("Start from 62%").
+
+- **`override` on `/api/control/send` must be `true` or `false`.** Any other value (`"false"`, `1`) was read as true,
+  so a program could override a soft check by mistake; it now gets a 400.
+
+### Removed
+
+- **Mow a patch** (ADR 0013, rejected), which edge and nightly builds showed in Live's Control card. On a robot the
+  patch's route never got past Yarbo's own check (WP005, "make sure the map is drawn according to the guide"),
+  however the area around it was drawn, so the temporary-area design was dropped. It was never in a release.
+
 ### Fixed
+
+- **A run is named after its plan.** A run's plan name (in `/api/runs` and the AI assistant's run tools) was the
+  robot's status text at the start of the run, such as "Goal canceled" or a route error's advice, and never the plan.
+  It now comes from the robot's plan list, matched on the plan in progress, so a run without a plan has none. Runs
+  recorded before keep what they had.
+- **Error -25 has a name**: "No throw or blow direction set", for the plan and for the trip home, as the official app
+  names it. It read "error -25" before.
+- **Map Studio no longer says "a plan is running" after a failed start.** The robot keeps the last plan's error
+  (such as WP005, "Failed to calculate route") in its plan state after the error is cleared in the app, and Map
+  Studio's Idle row read any value there as a running plan, so nothing could be written until the robot ran or
+  re-docked. It now reads that value as the map writer already did: only a plan going holds writes back.
+
+- **The start confirmation names the plan it sends.** After another plan was picked on Live, a click on Start before
+  the page had redrawn opened "Start" with the old plan's name while the new plan was the one sent. The plan is now
+  read once, at the click, for both.
+
+- **The panel's live feed keeps NaN and infinity out of its events** (#177). A position sample whose longitude or
+  latitude was not a finite number was kept, and a non-finite tilt, speed or heading went out as a bare `NaN` or
+  `Infinity`, which is not JSON: the browser dropped that whole `pose` event of `/api/stream`. Such a sample is now no
+  position, the other values go out as null, and the `status` event is cleaned the same way.
 
 - **OIDC sign-in survives a key rotation at a provider that publishes keys without a `kid`** (#13). When the ID
   token's signature fails and it names no key, the panel now re-reads the provider's keys once (at most every 30
@@ -30,18 +104,6 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
   configuration is remembered for 5 seconds, so a burst of sign-in starts during an outage makes one outbound request
   instead of one each.
 
-### Added
-
-- **End one person's sessions** (part of #10): Settings → Access lists who is signed in, grouped by person, with a
-  button that signs that person out and leaves everyone else in. Someone removed from the allowed group at the
-  identity provider keeps their session for up to 30 days unless you do this; the docs now say so.
-
-- **Events note who opened the robot video** (#31): *robot video: front camera opened by …*, at most once per person
-  per camera per 10 minutes. It names the account when you sign in with OIDC; with the password it says someone
-  signed in with the password. No token, key, address or serial is in it.
-- **An optional Bluetooth route behind the panel's one doorway** (part of #73): off by default (`ble_enabled`) and
-  with no Bluetooth driver yet, so nothing changes for anyone. It is only a second path for run commands and reads
-  when the cloud is down; map writes, `cmd_vel` and the camera keep-awake never use it. See ADR 0012.
 
 ## 0.20.3 — 2026-11-23
 

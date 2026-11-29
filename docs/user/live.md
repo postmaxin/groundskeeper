@@ -5,7 +5,8 @@ The robot now: where it is, what it is doing, and the last 24 hours of its track
 
 **Map / Camera** (beside the title) switches the layout; this browser remembers the choice. **Camera** puts the
 follow-cam where the map was, with the camera chips top left, the yard check top right and the robot's state along
-the foot; the map becomes a small card in the panel. The panel then starts with the emergency buttons:
+the foot; the map becomes a small card in the panel (the map's legend and imagery line are left out there). While a
+run is going (or the robot's state is not known), the panel then starts with the emergency buttons:
 a big red **Pause** (it turns into **Resume** while the plan is paused), with **Stop** and **Return to dock** under
 it, and the small map right under them. Each needs two taps: the first arms it for 4 seconds (it turns amber and says "Tap again"), the second sends. They go through the same checks as the
 Control card and need control on. Once a button is armed, keyboard focus leaves it, so a stray Space or Enter cannot
@@ -16,9 +17,15 @@ they last. When no camera's coverage holds the robot (it has driven out of every
 the big slot shows the map again and the camera comes back when the robot drives into view; both changes wait 10 s so
 one stray position does not flip the picture. Pinning a camera with its chip keeps the camera up regardless.
 
-On a phone the **Map** layout's panel sits under the map, so while a run is going it starts with the same emergency
-buttons; the Control card's own buttons are a screen further down. Docked or idle, the panel starts with the status
-as before.
+Docked or idle there are no emergency buttons in either layout: none of them would do anything, and the Control card
+has Start (and, for a robot stopped out in the yard, Return to dock).
+
+On a phone, in either layout, while a run is going the emergency buttons are pinned to the foot of the screen in one
+row (**Pause** or **Resume**, **Stop**, **Dock**), just above the page bar, so they stay one tap away wherever you
+have scrolled; the Control card then has nothing left to show and steps aside. Docked or
+idle there is no bar. At rest there is no status card either: the robot's state and battery are in the top bar and
+the Control card's header. **Lawn conditions** folds to one line on a phone (the state and what it means); tap it for
+the rules and readings.
 
 The bar at the top of every page: problems first, tinted in their colour (a robot error, a guard, a run waiting
 for you). Then the switches, **Control** (and **Map writing** in Map Studio): click to switch one off; switching it
@@ -119,9 +126,22 @@ are pink, edge passes violet.
       ([AgoraIO/agora-rtc-web#15](https://github.com/AgoraIO/agora-rtc-web/issues/15)).
     - Not yet looked at on a phone.
     - Tried with one robot and one viewer at a time.
-- **Control card:** pick a plan and see its areas. Only the buttons that make sense in the robot's state are on.
-  Needs control switched on ([Safety](#help/safety)). Hover a button that is off to see why; on a phone or a narrow
-  window a line under the buttons says it instead.
+- **Control card:** shows only what the robot can do now. Docked or idle: the plan, its areas, **Start** and the
+  start checks. During a run: the plan's progress, **Pause** (or **Resume** while it
+  is paused, then the main button) and **Return to dock**, and **Stop** on a row of its own. A button the state rules
+  out is left out, not greyed; when the robot's state is not known, every button shows and the checks decide. Where
+  the emergency buttons are on screen (the Camera layout, a phone during a run), the card leaves its run buttons out.
+  The start confirmation has **Start at**, to start the plan part-way through and finish a mow that was stopped:
+  **The beginning** (the default) or **Part-way**, which opens a box for the percentage, a whole number from 1 to 99.
+  When the newest run was this plan and ended early, the box is filled in with how far it got. That figure is the
+  robot's own last progress reading (area done of the plan's area, read once a minute), rounded down. Whether the robot measures a start point the same way has not been checked on a robot yet,
+  so type a little less for more overlap. It is not offered after a run this panel started part-way, or one the panel
+  stopped watching before it ended. Typing a start point runs the checks again for it, and it holds for that one
+  start: the next confirmation is back at the beginning. Scheduled starts always begin at the beginning. Only a
+  stopped or ended plan needs this: a paused one has **Resume**.
+  The checks show as one line: a green dot and "All 12 start checks pass", or how many pass, with each one that fails
+  spelled out under it with its reason (a soft one says you can start anyway). **Show all** opens the full list.
+  Needs control switched on ([Safety](#help/safety)).
 - **Ready to start:** runs every check a start would face and sends nothing. When a start would be refused it says
   why and what fixes it ("Can't start: the lawn is not dry"), with every check one click further.
 - **Why it stopped:** when the robot paused itself (bumper, emergency stop, rain, a fault) or the last run ended

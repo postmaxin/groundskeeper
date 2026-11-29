@@ -118,7 +118,21 @@ def _bare_recorder(store):
     r.wifi_survey = None
     r._stall_anchor, r.stalled_s, r._stall_seen, r._stall_waiting, r._fix_back_at = None, 0.0, 0.0, False, None
     r.firmware, r._fw_pending, r.snapshot, r.run_id = {}, {}, {}, None
+    r.plans = []
     return r
+
+
+def test_a_run_is_named_after_its_plan_from_the_plan_reply(tmp_path):
+    """The name comes from read_all_plan, matched on the reply's planId; a plan the panel doesn't know leaves it
+    empty, and a later reply fills it in."""
+    st = Store(str(tmp_path))
+    r = _bare_recorder(st)
+    r.run_id, r.run_started, r.run_stats = st.start_run(2100, 5, None), 2100, RunStats()
+    r._on_plan(parse_plan_feedback(FEEDBACK), 2110)
+    assert st.run(r.run_id)["plan"] is None
+    r.plans = [{"id": 2, "name": "Side"}, {"id": 1, "name": "Front and back"}]
+    r._on_plan(parse_plan_feedback(FEEDBACK), 2170)
+    assert st.run(r.run_id)["plan"] == "Front and back"
 
 
 def test_a_resume_rejoins_the_previous_run_of_the_same_plan_session(tmp_path):
@@ -609,6 +623,33 @@ def test_a_resume_that_would_fail_its_checks_is_not_sent(tmp_path, monkeypatch):
     assert sum("not resuming yet" in m[0] for m in o.notifier.msgs) == 1
 
 
+@pytest.mark.parametrize("after_min, window", [(30, 30), (5, 10)])
+def test_the_guards_resume_is_checked_over_the_longer_of_its_delay_and_the_start_window(tmp_path, monkeypatch,
+                                                                                        after_min, window):
+    """The window is the panel's own (Ops.yard_window), in force only around the guard's preview and send; the
+    command's args carry nothing, as a request's could."""
+    o, clock = _ops(tmp_path, monkeypatch, {**RESUME_ON, "guard_resume_after_min": after_min})
+    seen, preview, send = [], o.controller.preview, o.controller.send
+
+    async def watched_preview(cmd, args, actor="user"):
+        seen.append((cmd, actor, args, o.yard_window(control.gates(o.store))))
+        return await preview(cmd, args, actor)
+
+    async def watched_send(cmd, args=None, actor="user", override=False, wait=True):
+        seen.append((cmd, actor, args, o.yard_window(control.gates(o.store))))
+        return await send(cmd, args, actor, override, wait)
+
+    o.controller.preview, o.controller.send = watched_preview, watched_send
+    o.yard["person"] = True
+    _tick(o, clock, n=3)
+    o.yard["person"] = False
+    _tick(o, clock, secs=60, n=after_min + 2)
+    assert o.controller.sent == ["pause", "resume"]
+    assert [s for s in seen if s[0] == "resume"] == [("resume", "guard", {}, window)] * 2   # the preview, then the send
+    assert all(s[3] == 10 for s in seen if s[0] != "resume")                                # the pause: no guard window
+    assert o.yard_window(control.gates(o.store)) == 10                                      # and none left behind
+
+
 # -- stuck detection and the live track ------------------------------------------------------------------------
 def test_working_without_getting_anywhere_counts_as_stalled(tmp_path):
     """2026-10-05 10:07-10:19: 'mowing', wheels at 0, position frozen, stuck flag 0."""
@@ -834,6 +875,12 @@ def test_every_pause_reason_reads_as_paused_and_keeps_the_plan_open():
     assert telemetry.code_label(telemetry.PLAN_ERRORS, -12) == "WP005 Failed to calculate route"
     assert telemetry.code_label(telemetry.PLAN_ERRORS, -99) == "error -99"
     assert telemetry.code_label(telemetry.PLAN_ERRORS, 1) is None
+
+
+def test_error_minus_25_reads_as_no_throw_direction_for_the_plan_and_the_trip_home():
+    from app import telemetry
+    assert telemetry.code_label(telemetry.PLAN_ERRORS, -25) == "No throw or blow direction set"
+    assert telemetry.code_label(telemetry.RECHARGE_ERRORS, -25) == "No throw or blow direction set"
 
 
 def test_the_robots_own_stuck_pause_and_plan_errors_alert(tmp_path):

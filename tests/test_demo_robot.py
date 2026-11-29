@@ -101,19 +101,33 @@ def test_replies_parse_through_the_recorder(tmp_path):
 def test_a_short_mow_records_a_run_inside_the_lawns(tmp_path):
     """Front lawn from the dock and back, at twice the speed, fed straight into the recorder."""
     r = _recorder(tmp_path)
+    r.plans = [dict(p) for p in dr.PLANS]            # read at startup in the real panel (map refresh)
     t0 = 1_800_000_000.0
     robot = dr.DemoRobot(t0, plan_id=2, progress=0.0, speed=2.0)
+    shot = robot.snapshot
+
+    def with_status_text(now, full=True):
+        # plan_msg is the robot's status text, here one left over from an earlier plan; never the run's name
+        s = shot(now, full=full)
+        s["StateMSG"]["plan_msg"] = "Goal canceled "
+        return s
+    robot.snapshot = with_status_text
     t = dr.DemoTransport(dr.DEMO_SN, r._handle, robot)
     t.connected = True
     t.tick(t0)
     t.request("read_gps_ref")
     t.tick(t0)
     now = t0
+    asked = False
     while now < t0 + robot.route.total / dr.SPEED / 2 + 120:
         now += 1.0
         if int(now) % 60 == 0:
             t.request("get_plan_feedback")
+            asked = True
         t.tick(now)
+        if r.run_id is not None and not asked:
+            assert r.store.run(r.run_id)["plan"] is None        # no name until the plan reply says which plan
+    assert asked
     runs = r.store.runs()
     assert len(runs) == 1
     run = runs[0]

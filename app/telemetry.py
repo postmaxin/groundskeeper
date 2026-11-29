@@ -61,20 +61,22 @@ FIELDS = {
 }
 
 # StateMSG code tables, from the official integration (YarboInc/YarboHA sensor.py) and yarbo-local codes.yaml
-# (research 2026-10-06, docs/dev/robot-states.md). Negative values are errors.
+# (research 2026-10-06, docs/dev/robot-states.md). Negative values are errors. -25 is not in those tables: it is
+# named from the official app's dialog for it and a recorded snow blower session (docs/dev/robot-states.md §1).
 PLAN_ERRORS = {
     -2: ("WP002", "Create plan history failed"), -10: ("WP003", "Plan not found"), -11: ("WP004", "Failed to read plan"),
     -12: ("WP005", "Failed to calculate route"), -20: ("WP006", "Outside mapped area"), -21: ("WP007", "Area data error"),
     -22: ("WP008", "Route data error"), -23: ("", "In a no-go zone"), -88: ("", "In a no-go zone"),
-    -24: ("", "Low battery"), -26: ("WP012", "Module position failure"), -30: ("WP013", "Location data exception"),
-    -31: ("WP014", "Docking station exception"), -40: ("", "Obstacle mark failed"), -42: ("", "Out of boundary"),
+    -24: ("", "Low battery"), -25: ("", "No throw or blow direction set"), -26: ("WP012", "Module position failure"),
+    -30: ("WP013", "Location data exception"), -31: ("WP014", "Docking station exception"),
+    -40: ("", "Obstacle mark failed"), -42: ("", "Out of boundary"),
     -43: ("WP016", "Unable to navigate obstacle"), -44: ("WP017", "Exceeded boundary"),
     -47: ("", "Out of boundary by more than 1.5 m"), -92: ("WP025", "Out of boundary"),
 }
 RECHARGE_ERRORS = {
     -2: ("", "Server error"), -3: ("", "Direction uninitialized"), -4: ("", "Docking station uninitialized"),
     -5: ("REC005", "Recharge failed"), -6: ("", "Failed to park"), -8: ("", "Docking connection failed"),
-    -9: ("", "Stuck"), -20: ("", "Outside mapped area"),
+    -9: ("", "Stuck"), -20: ("", "Outside mapped area"), -25: ("", "No throw or blow direction set"),
 }
 PAUSE_REASONS = {1: "paused", 2: "charging mid-plan", 3: "power restart", 4: "emergency stop", 5: "bumper",
                  6: "stuck", 7: "fault", 9: "rain"}
@@ -198,8 +200,8 @@ def heading_deg(phi) -> float | None:
     """The robot's heading as a compass bearing (degrees clockwise from north) from CombinedOdom.phi: radians, the
     direction of travel in the robot's x/y frame, where x points west and y north (checked on run 4, 2026-10-10:
     phi matched the driven direction over 8,020 samples, R 0.99, and x/lon correlate -1, y/lat +1)."""
-    if phi is None:
-        return None
+    if isinstance(phi, bool) or not isinstance(phi, (int, float)) or not math.isfinite(phi):
+        return None                     # math.cos raises on infinity, and NaN would go out as a bare NaN (#177)
     return round(math.degrees(math.atan2(-math.cos(phi), math.sin(phi))), 1) % 360.0      # round first: north is 0, not 360
 
 
