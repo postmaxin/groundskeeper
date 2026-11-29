@@ -5,6 +5,7 @@ import asyncio
 import functools
 import json
 import threading
+import time
 
 import pytest
 
@@ -484,6 +485,19 @@ async def test_a_possibly_delivered_pause_still_counts_as_a_persons_takeover(rig
     before = c.last_human_cmd_at
     out = await c.send("pause", wait=False)
     assert out["sent"] is False and out["uncertain"] is True and c.last_human_cmd_at > before
+    row = store.control_log(1)[0]                     # the audit row says what may have gone, and by which route
+    assert row["route"] == "ble" and row["result"]["payload"] == {} and row["result"]["checks"]
+
+
+@arun
+async def test_a_failed_send_audits_what_it_tried_to_send(rig):
+    lk, cl, ad, *_ = await rig()
+    c, store = _controller(lk)
+    ad.fail_after = 0
+    out = await c.send("pause", wait=False)
+    assert out["sent"] is False and "write failed" in out["error"]
+    result = store.control_log(1)[0]["result"]
+    assert result["payload"] == {} and result["checks"]
 
 
 @arun
@@ -735,3 +749,347 @@ async def test_a_command_without_the_slot_does_not_slip_in_behind_a_queued_waite
         await lk.acommand("pause", {})                # no await between the release and this
     await queued
     assert _topics(ad) == ["get_map"]
+
+
+# -- a read that waits for the write lock (#97, #99, #100) ---------------------------------------------------------
+
+def _no_open_marks(r):
+    """Nothing is kept for a send that went: no open mark, and no older mark held behind the newest."""
+    return all(not m["open"] and m["prev"] is None for m in r._marks.values())
+
+
+def _bare_recorder(lk=None):
+    from app.recorder import Recorder
+    r = Recorder.__new__(Recorder)
+    r._sent, r._pending, r.reads_sent, r.link, r.loop = {}, {}, 0, lk, asyncio.get_running_loop()
+    return r
+
+
+def _reply_arrives(r, topic, data):
+    """What Recorder._handle does with a data_feedback reply for the waiters (the part under test)."""
+    for fut in r._pending.pop(topic, []):
+        if not fut.done():
+            fut.set_result(data)
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_a_failed_sends_undo_takes_back_only_its_own_mark_in_either_order(order, monkeypatch):
+    from app import recorder
+    from app.recorder import Recorder
+    clock = [1000.0]
+    monkeypatch.setattr(recorder.time, "time", lambda: clock[0])
+    r = Recorder.__new__(Recorder)
+    r._sent = {}
+    undos = []
+    for _ in range(2):                                   # two reads of one command overlap: the second queues behind
+        undos.append(r.mark_sent("get_wifi_list"))
+        clock[0] += 5
+    assert r._sent["get_wifi_list"] == 1005.0
+    undos[order[0]]()
+    if order[0] == 0:
+        assert r._sent["get_wifi_list"] == 1005.0       # the newer read's mark stands
+    else:
+        assert r._sent["get_wifi_list"] == 1000.0       # the older read is still out: its mark comes back
+    undos[order[1]]()
+    assert "get_wifi_list" not in r._sent               # both failed: nothing of either is left
+    undos[0]()
+    undos[1]()
+    assert "get_wifi_list" not in r._sent               # an undo twice does nothing more
+
+
+def test_an_undo_leaves_a_mark_that_something_else_set_since(monkeypatch):
+    from app import recorder
+    from app.recorder import Recorder
+    clock = [1000.0]
+    monkeypatch.setattr(recorder.time, "time", lambda: clock[0])
+    r = Recorder.__new__(Recorder)
+    r._sent = {"get_map": 900.0}
+    undo = r.mark_sent("get_map")
+    r._sent["get_map"] = 1010.0                          # another path (a request's own stamp) came after
+    undo()
+    assert r._sent["get_map"] == 1010.0
+    undo = r.mark_sent("get_map")
+    clock[0] += 1
+    undo()
+    assert r._sent["get_map"] == 1010.0                  # back to what it was before this mark
+
+
+@arun
+async def test_an_early_reply_while_a_ble_read_waits_for_the_lock_does_not_satisfy_it(rig):
+    lk, cl, ad, *_ = await rig()
+    r = _bare_recorder(lk)
+    first, release = await _hold_the_write_lock(ad, lk)
+    task = asyncio.create_task(r.request("get_map", timeout=2))
+    await asyncio.sleep(0.05)
+    assert r._pending.get("get_map", []) == []          # still queued: nothing is waiting for a reply yet
+    _reply_arrives(r, "get_map", {"stale": True})       # an older read's reply lands meanwhile
+    release.set()
+    await first
+    await asyncio.sleep(0.05)                           # this read's own write goes out; now it waits
+    assert not task.done() and len(r._pending["get_map"]) == 1
+    _reply_arrives(r, "get_map", {"fresh": True})
+    assert (await task) == {"fresh": True}              # the reply that came after its write, not the early one
+    assert r._pending.get("get_map", []) == []
+
+
+@arun
+async def test_a_queued_read_that_is_refused_leaves_no_waiter(rig):
+    enabled = [True]
+    lk, cl, ad, *_ = await rig()
+    lk.ble_enabled = lambda: enabled[0]
+    r = _bare_recorder(lk)
+    first, release = await _hold_the_write_lock(ad, lk)
+    task = asyncio.create_task(r.request("get_map", timeout=2))
+    await asyncio.sleep(0.05)
+    enabled[0] = False
+    release.set()
+    await first
+    with pytest.raises(NoRoute):                         # the link's last word, reached once the lock is held (#100)
+        await task
+    assert r._pending.get("get_map", []) == [] and _topics(ad) == ["get_map"]
+    assert r.reads_sent == 0
+
+
+def _wifi_recorder(lk, tmp_path):
+    from app.store import Store
+    r = _bare_recorder(lk)
+    r.store, r.run_id, r.t, r.update_at = Store(str(tmp_path)), 1, {"x": 1.0, "y": 2.0}, 0.0
+    r.wifi_survey, r._wifi_asked, r._wifi_waiting, r._wifi_answer_at = None, 0.0, None, 0.0
+    r._wifi_foreign_at, r.activity, r.transport = 0.0, "mowing", None
+    r._surveying = lambda: True
+    r._save_survey = lambda: None
+    r.can_read = lambda: True
+    return r
+
+
+@arun
+async def test_a_wifi_ask_waits_only_once_it_goes_out_and_a_failed_one_is_taken_back(rig, tmp_path):
+    lk, cl, ad, *_ = await rig()
+    r = _wifi_recorder(lk, tmp_path)
+    first, release = await _hold_the_write_lock(ad, lk)
+    ask = asyncio.create_task(r._poll_wifi(1000.0))
+    await asyncio.sleep(0.05)
+    assert r._wifi_waiting is None and r.wifi_survey["asked"] == 0     # queued: not yet an ask
+
+    async def lost(data):
+        raise OSError("link lost")
+    ad.write = lost                                                    # the first read's write is already held
+    release.set()
+    await first
+    await ask
+    assert r._wifi_waiting is None and r.wifi_survey["asked"] == 0     # armed, failed, still open: taken back
+
+
+@arun
+async def test_a_failed_wifi_send_does_not_unask_one_that_was_already_answered(rig, tmp_path):
+    lk, cl, ad, *_ = await rig()
+    r = _wifi_recorder(lk, tmp_path)
+    real = ad.write
+
+    async def answered_then_fails(data):
+        r._on_wifi({"topic": "get_wifi_list", "state": 0, "data": {"wifi_list": []}}, 1000.5)   # answered mid-send
+        raise OSError("link lost")
+
+    ad.write = answered_then_fails
+    await r._poll_wifi(1000.0)
+    ad.write = real
+    s = r.wifi_survey
+    assert s["asked"] == 1 and s["answered"] == 1                      # answered never exceeds asked
+
+
+@arun
+async def test_an_uncertain_wifi_delivery_keeps_waiting_for_its_answer(rig, tmp_path, monkeypatch):
+    lk, cl, ad, *_ = await rig()
+    r = _wifi_recorder(lk, tmp_path)
+    monkeypatch.setattr(ble, "SEND_TIMEOUT_S", 0.05)
+
+    async def hang(data):
+        await asyncio.sleep(5)
+
+    ad.write = hang
+    await r._poll_wifi(1000.0)
+    assert r._wifi_waiting is not None and r.wifi_survey["asked"] == 1  # it may still be answered
+    r._on_wifi({"topic": "get_wifi_list", "state": 0, "data": {"wifi_list": []}}, 1001.0)
+    s = r.wifi_survey
+    assert s["answered"] == 1 and s["answered"] <= s["asked"]
+
+
+@arun
+async def test_a_wifi_ask_refused_while_queued_is_never_counted(rig, tmp_path):
+    lk, cl, ad, *_ = await rig()
+    r = _wifi_recorder(lk, tmp_path)
+    lk.ble_enabled = lambda: False                       # off before it can go: the route is gone at once
+    cl.state, cl.connected = "signed out", False
+    r.can_read = lambda: True
+    await r._poll_wifi(1000.0)
+    assert r._wifi_waiting is None and r.wifi_survey["asked"] == 0
+
+
+def test_the_controllers_context_makes_no_robot_reads():
+    """Controller.send holds the BLE write lock while it reads the context, so a context that awaited a robot read
+    (which needs that lock) would deadlock. Nothing may be added there without a bound on the wait."""
+    import inspect
+    import re
+    from app import ops
+    src = inspect.getsource(ops.Ops.context)
+    awaited = re.findall(r"await (?:self\.)?([\w.]+)", src)
+    assert awaited, "the context no longer awaits anything: drop this guard"
+    # any mention of a robot read, even passed to a helper (await helper(self.rec.reload_map)), fails
+    assert not re.search(r"\b(?:request\w*|reload_map|_send_read|aread|acommand|read_area_records)\b", src)
+
+
+def test_an_undo_called_twice_does_not_take_back_another_sends_mark(monkeypatch):
+    from app import recorder
+    from app.recorder import Recorder
+    clock = [1000.0]
+    monkeypatch.setattr(recorder.time, "time", lambda: clock[0])
+    r = Recorder.__new__(Recorder)
+    r._sent = {}
+    first = r.mark_sent("get_wifi_list")
+    clock[0] += 5
+    r.mark_sent("get_wifi_list")                        # a second read is still pending
+    first()
+    first()
+    assert r._sent["get_wifi_list"] == 1005.0
+
+
+def test_a_released_mark_leaves_no_state_and_a_later_failure_falls_back_to_it(monkeypatch):
+    from app import recorder
+    from app.recorder import Recorder
+    clock = [1000.0]
+    monkeypatch.setattr(recorder.time, "time", lambda: clock[0])
+    r = Recorder.__new__(Recorder)
+    r._sent = {}
+    ok = r.mark_sent("get_map")
+    ok.release()                                        # it went
+    assert _no_open_marks(r)
+    clock[0] += 5
+    bad = r.mark_sent("get_map")
+    bad()
+    assert r._sent["get_map"] == 1000.0                 # the sent one stands
+    ok()                                                # a stale undo after release does nothing
+    assert r._sent["get_map"] == 1000.0 and _no_open_marks(r)
+
+
+@arun
+async def test_a_successful_send_through_the_link_releases_its_mark(rig):
+    from app.recorder import Recorder
+    r = Recorder.__new__(Recorder)
+    r._sent = {}
+    lk, cl, ad, *_ = await rig()
+    lk.mark_sent = r.mark_sent
+    await lk.aread("get_map")
+    await lk.acommand("pause", {})
+    assert _no_open_marks(r)
+    ad.fail_after = len(ad.writes)
+    with pytest.raises(ConnectionError):
+        await lk.aread("get_map")
+    assert _no_open_marks(r) and "get_map" in r._sent       # the failed one was taken back to the earlier send's mark
+
+
+@arun
+async def test_a_wifi_ask_is_timed_and_placed_from_when_it_goes_out_not_when_it_queued(rig, tmp_path, monkeypatch):
+    from app import recorder
+    lk, cl, ad, *_ = await rig()
+    r = _wifi_recorder(lk, tmp_path)
+    clock = [1000.0]
+    monkeypatch.setattr(recorder.time, "time", lambda: clock[0])
+    first, release = await _hold_the_write_lock(ad, lk)
+    ask = asyncio.create_task(r._poll_wifi(1000.0))
+    await asyncio.sleep(0.05)
+    clock[0], r.t = 1020.0, {"x": 9.0, "y": 9.0}         # 20 s queued, and the robot has moved
+    release.set()
+    await first
+    await ask
+    assert r._wifi_waiting == (1020.0, 9.0, 9.0) and r._wifi_asked == 1020.0
+
+
+def test_an_older_failed_mark_does_not_erase_an_intervening_successful_send(monkeypatch):
+    from app import recorder
+    from app.recorder import Recorder
+    clock = [1000.0]
+    monkeypatch.setattr(recorder.time, "time", lambda: clock[0])
+    r = Recorder.__new__(Recorder)
+    r._sent = {}
+    a = r.mark_sent("get_map")
+    clock[0] = 1005.0
+    r.mark_sent("get_map").release()                    # B went
+    clock[0] = 1010.0
+    c = r.mark_sent("get_map")
+    a()
+    c()
+    assert r._sent["get_map"] == 1005.0                 # B's mark stands
+
+
+@arun
+async def test_a_wifi_ask_queued_when_the_survey_ends_is_never_sent(rig, tmp_path):
+    lk, cl, ad, *_ = await rig()
+    r = _wifi_recorder(lk, tmp_path)
+    first, release = await _hold_the_write_lock(ad, lk)
+    ask = asyncio.create_task(r._poll_wifi(1000.0))
+    await asyncio.sleep(0.05)
+    s = r.wifi_survey
+    r.wifi_survey, r._wifi_waiting = None, None          # the run ended: _finish_wifi_survey
+    r._surveying = lambda: False
+    release.set()
+    await first
+    await ask
+    assert _topics(ad) == ["get_map"] and r._wifi_waiting is None and s["asked"] == 0
+
+
+def test_equal_stamps_are_told_apart_when_three_overlapping_sends_fail_in_any_order(monkeypatch):
+    from app import recorder
+    from app.recorder import Recorder
+    monkeypatch.setattr(recorder.time, "time", lambda: 1000.0)       # a coarse clock: every mark has one stamp
+    for order in ((2, 0, 1), (0, 1, 2), (1, 2, 0)):
+        r = Recorder.__new__(Recorder)
+        r._sent = {}
+        undos = [r.mark_sent("get_wifi_list") for _ in range(3)]
+        for i in order:
+            undos[i]()
+        assert r._sent == {} and r._marks == {}, order
+
+
+@arun
+async def test_a_wifi_ask_whose_cooldown_ended_while_queued_is_not_sent(rig, tmp_path):
+    lk, cl, ad, *_ = await rig()
+    r = _wifi_recorder(lk, tmp_path)
+    first, release = await _hold_the_write_lock(ad, lk)
+    ask = asyncio.create_task(r._poll_wifi(1000.0))
+    await asyncio.sleep(0.05)
+    r._wifi_answer_at = 999.0                            # an older answer landed meanwhile: its repeats are not ours
+    release.set()
+    await first
+    await ask
+    assert _topics(ad) == ["get_map"] and r._wifi_waiting is None and r.wifi_survey["asked"] == 0
+
+
+def test_equal_stamps_with_a_release_keep_the_successful_send(monkeypatch):
+    from app import recorder
+    from app.recorder import Recorder
+    monkeypatch.setattr(recorder.time, "time", lambda: 1000.0)
+    r = Recorder.__new__(Recorder)
+    r._sent = {}
+    a = r.mark_sent("get_map")
+    r.mark_sent("get_map").release()                    # B, with A's stamp, went
+    a()
+    assert r._sent["get_map"] == 1000.0                 # B's mark stands
+
+
+@arun
+async def test_a_reply_received_before_the_read_was_armed_but_handled_after_does_not_satisfy_it(rig):
+    lk, cl, ad, *_ = await rig()
+    r = _bare_recorder(lk)
+    first, release = await _hold_the_write_lock(ad, lk)
+    task = asyncio.create_task(r.request("get_map", timeout=2))
+    await asyncio.sleep(0.05)
+    received_at = time.time()                            # received while the read waits, put on the queue...
+    await asyncio.sleep(0.05)
+    release.set()
+    await first
+    await asyncio.sleep(0.05)                            # ...the read is armed...
+    r._resolve_waiters("get_map", {"stale": True}, received_at)     # ...and the queue is handled only now
+    assert not task.done() and len(r._pending["get_map"]) == 1
+    r._resolve_waiters("get_map", {"fresh": True}, time.time())
+    assert (await task) == {"fresh": True}
+    assert r._armed_at == {}

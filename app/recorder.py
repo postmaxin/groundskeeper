@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 from . import corrections, coverage, demo_robot, geo, planned as planned_mod, problems, scheduler, telemetry
+from .ble import DeliveryUncertain
 from .edges import EdgeIndex
 from .codec import decode_map, decode_any, locate_map, redact
 from .conditions import ConditionsConfig, evaluate
@@ -135,6 +136,10 @@ def _ota_text(v, limit: int) -> str | None:
         return None
     v = "".join(ch for ch in v[:limit * 4] if ch.isprintable()).strip()[:limit]     # never scan a huge string whole
     return v or None
+
+class _AskSkipped(Exception):
+    """A queued Wi-Fi ask found, before it could go out, that it should not (survey ended, or an answer just came)."""
+
 
 class Recorder:
     sn: str | None = None            # the robot followed (set in __init__; a bare object made in a test has none)
@@ -330,10 +335,16 @@ class Recorder:
 
     def mark_sent(self, cmd: str) -> Callable[[], None]:
         """The panel is about to send `cmd` (RobotLink calls this before every send): its echo is ours. Returns an undo
-        for a send that fails: it puts back what this call changed, including the credit of a COUNTED_OWN command."""
+        for a send that fails: it takes back only this call's mark (and the credit of a COUNTED_OWN command). Marks of
+        one command form a chain by identity (never by stamp: a coarse clock repeats them): each stands on the one
+        before it. A failed newest mark puts back what it replaced; a failed older one is cut out, and the mark that
+        stood on it stands on what it did. `undo.release()` ends the claim of a send that went."""
         now = time.time()
-        before = self._sent.get(cmd)
-        self._sent[cmd] = now
+        with self.__dict__.setdefault("_own_lock", threading.Lock()):
+            newest = self.__dict__.setdefault("_marks", {})        # cmd -> its newest mark
+            mark = {"before": self._sent.get(cmd), "prev": newest.get(cmd), "at": now, "open": True}
+            newest[cmd] = mark
+            self._sent[cmd] = now
         was = after = None
         if cmd in COUNTED_OWN:
             with self.__dict__.setdefault("_own_lock", threading.Lock()):
@@ -355,10 +366,26 @@ class Recorder:
             self._own_flush()
 
         def undo() -> None:
-            if before is None:
-                self._sent.pop(cmd, None)
-            else:
-                self._sent[cmd] = before
+            with self._own_lock:
+                if not mark["open"]:
+                    return                             # already taken back or released: not another send's mark
+                mark["open"] = False
+                if newest.get(cmd) is mark:
+                    if self._sent.get(cmd) == mark["at"]:     # nothing has set it since
+                        if mark["before"] is None:
+                            self._sent.pop(cmd, None)
+                        else:
+                            self._sent[cmd] = mark["before"]
+                    if mark["prev"] is None:
+                        newest.pop(cmd, None)
+                    else:
+                        newest[cmd] = mark["prev"]
+                else:
+                    nxt = newest.get(cmd)
+                    while nxt is not None and nxt["prev"] is not mark:
+                        nxt = nxt["prev"]
+                    if nxt is not None:                   # it stood on this one: now on what this one stood on
+                        nxt["prev"], nxt["before"] = mark["prev"], mark["before"]
             if was is None:
                 return
             with self._own_lock:
@@ -373,6 +400,13 @@ class Recorder:
                     st["hist"].clear()        # nothing has judged since: the trust the reset threw away comes back
                     st["hist"].extend(was[1])
                     st["trusted"] = was[2]
+
+        def release() -> None:
+            """The send went (or may have): its mark stands. Nothing older matters to it any more."""
+            with self._own_lock:
+                if mark["open"]:
+                    mark["open"], mark["prev"] = False, None
+        undo.release = release
         return undo
 
     def own_echo(self, name: str, ts: float, data) -> bool:
@@ -435,11 +469,14 @@ class Recorder:
             return self.link.read_route() is not None
         return bool(self.transport and self.transport.connected)
 
-    async def _send_read(self, cmd: str, payload: dict | None = None) -> str | None:
-        """Publish a read request through the link (the Yarbo cloud, or BLE: awaited on this loop)."""
+    async def _send_read(self, cmd: str, payload: dict | None = None, before=None) -> str | None:
+        """Publish a read request through the link (the Yarbo cloud, or BLE: awaited on this loop). `before` is called
+        right before the request goes out, after any wait for BLE's write lock (see RobotLink.aread)."""
         if self.link is not None:
-            route = await self.link.aread(cmd, payload)
+            route = await self.link.aread(cmd, payload, before=before)
         else:
+            if before is not None:
+                before()
             self.transport.request(cmd, payload)
             route = "demo"
         self.reads_sent += 1         # counted once it went
@@ -451,13 +488,20 @@ class Recorder:
             raise ConnectionError(self.robot_status()["error"] or "the robot is not set up")
         fut = self.loop.create_future()
         names = (cmd, *replies)
-        for n in names:
-            self._pending.setdefault(n, []).append(fut)
-        self._sent[cmd] = time.time()
+
+        def arm() -> None:
+            # Only once the request is about to go: over BLE it can wait for the write lock, and a same-topic reply
+            # that lands meanwhile answers something older, not this read.
+            self.__dict__.setdefault("_armed_at", {})[fut] = time.time()
+            for n in names:
+                self._pending.setdefault(n, []).append(fut)
+            if self.link is None:                  # with a link its send-specific mark (mark_sent) stands
+                self._sent[cmd] = time.time()
         try:
-            await self._send_read(cmd, payload)
+            await self._send_read(cmd, payload, before=arm)
             return await asyncio.wait_for(fut, timeout)
         finally:
+            self.__dict__.setdefault("_armed_at", {}).pop(fut, None)
             for n in names:
                 waiters = self._pending.get(n, [])
                 if fut in waiters:
@@ -588,6 +632,19 @@ class Recorder:
             except Exception:
                 log.exception("failed to handle %s", topic)
 
+    def _resolve_waiters(self, reply_to, data, ts: float) -> None:
+        """A reply received at `ts` answers the reads armed by then; one armed after it (the reply was received while
+        the read still waited to go out, and handled later from the queue) is left waiting for its own."""
+        armed = self.__dict__.setdefault("_armed_at", {})
+        keep = []
+        for fut in self._pending.pop(reply_to, []):
+            if armed.get(fut, 0.0) > ts:           # (a tie counts as after: a coarse clock must not hold a real reply)
+                keep.append(fut)
+            elif not fut.done():
+                fut.set_result(data)
+        if keep:
+            self._pending[reply_to] = keep
+
     def _handle(self, topic: str, data, ts: float, ours: bool | None = None) -> None:
         parts = topic.split("/", 3)
         if len(parts) < 4:
@@ -608,9 +665,7 @@ class Recorder:
             self._robot_heard(ts)
         if channel == "device" and name == "data_feedback" and isinstance(data, dict):
             reply_to = data.get("topic")
-            for fut in self._pending.pop(reply_to, []):
-                if not fut.done():
-                    fut.set_result(data)
+            self._resolve_waiters(reply_to, data, ts)
             if reply_to == "get_device_msg" and isinstance(data.get("data"), dict):
                 self._ingest(data["data"], ts, full=True)
             if reply_to == "get_wifi_list":
@@ -1256,16 +1311,37 @@ class Recorder:
         # never within WIFI_DUP_S of the last answer: anything arriving then is that answer's repeat, not ours
         if (w is None and self.can_read() and now - self._wifi_asked >= WIFI_POLL_S
                 and now - self._wifi_answer_at >= WIFI_DUP_S):
-            try:
-                self._sent["get_wifi_list"] = self._wifi_asked = now
-                # Waiting is set before the send: over BLE the send is awaited, and the answer can be handled
-                # before it returns (as with a request's future); a send that fails takes it back.
-                self._wifi_waiting = (now, self.t.get("x"), self.t.get("y"))
+            t0, armed = time.time(), []
+
+            def arm() -> None:
+                nonlocal ask
+                if self.wifi_survey is not s or not self._surveying():
+                    raise _AskSkipped()                # the survey ended while this waited: nothing goes out for it
+                waited = time.time() - t0              # the time and place it goes out, not when it queued;
+                at = now + waited if waited >= 1 else now   # under 1 s is clock noise, not a queue
+                if at - self._wifi_answer_at < WIFI_DUP_S:
+                    raise _AskSkipped()                # an answer landed meanwhile: this one would read as its repeat
+                # Waiting is set when the request is about to go (after any wait for BLE's write lock, so an answer
+                # that lands while it is queued is not taken for this ask's), and before it is written: over BLE the
+                # answer can be handled before the send returns (as with a request's future).
+                self._wifi_waiting = ask = (at, self.t.get("x"), self.t.get("y"))
+                self._wifi_asked = at
                 s["asked"] += 1
-                await self._send_read("get_wifi_list")
+                armed.append(1)
+            ask = None
+            try:
+                self._wifi_asked = now
+                if self.link is None:                  # with a link its send-specific mark (mark_sent) stands
+                    self._sent["get_wifi_list"] = now
+                await self._send_read("get_wifi_list", before=arm)
+            except _AskSkipped:
+                pass
             except Exception as exc:
-                self._wifi_waiting = None
-                s["asked"] -= 1
+                # Taken back only if this ask is still open: an answered or timed-out one is already counted, and
+                # an uncertain BLE delivery may still be answered.
+                if armed and self._wifi_waiting is ask and not isinstance(exc, DeliveryUncertain):
+                    self._wifi_waiting = None
+                    s["asked"] -= 1
                 log.warning("Wi-Fi list request failed: %s", exc)
 
     def _on_wifi(self, data: dict, ts: float) -> None:
@@ -1389,7 +1465,8 @@ class Recorder:
                 if now - self._plan_asked > (5 if self._plan_due else PLAN_POLL_S):
                     self._plan_asked, self._plan_due = now, False
                     try:
-                        self._sent["get_plan_feedback"] = now
+                        if self.link is None:               # with a link its send-specific mark stands
+                            self._sent["get_plan_feedback"] = now
                         await self._send_read("get_plan_feedback")
                     except Exception as exc:
                         log.warning("plan status request failed: %s", exc)
@@ -1409,7 +1486,8 @@ class Recorder:
                     and now - self.last_poll_at > max(1.0, interval / 2)):
                 self.last_poll_at = now
                 try:
-                    self._sent["get_device_msg"] = now
+                    if self.link is None:               # with a link its send-specific mark stands
+                        self._sent["get_device_msg"] = now
                     await self._send_read("get_device_msg")
                 except Exception as exc:
                     log.warning("poll failed: %s", exc)
