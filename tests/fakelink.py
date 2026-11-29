@@ -17,3 +17,8 @@ class FakeLink:
     def command(self, cmd, payload):
         self.t.publish(cmd, payload)
         return self.route
+
+    async def acommand(self, cmd, payload, recheck=None):
+        if recheck is not None:
+            recheck()                    # as RobotLink does: the caller's last word right before it goes
+        return self.command(cmd, payload)
