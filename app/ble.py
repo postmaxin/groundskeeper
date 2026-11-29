@@ -102,6 +102,7 @@ class BleTransport:
         self._reasm = ble_packet.Reassembler()
         self._rlock = threading.Lock()   # the Reassembler is fed from the adapter's thread
         self._wlock = asyncio.Lock()     # one message's chunks are written without another's between them
+        self._users = 0                  # tasks holding _wlock or waiting for it (_take): see publish's no_wait
         self._slot_owner = None          # the task holding _wlock through slot(), whose publish needs no second take
         adapter.set_notify_callback(self._notified)
 
@@ -121,7 +122,7 @@ class BleTransport:
         sn = self._sn()
         if not sn:
             raise ConnectionError("no robot serial to bind the BLE link to")
-        async with self._wlock:          # not while a send is in progress
+        async with self._take():         # not while a send is in progress
             try:
                 if self._uncertain:      # an old write may be part out: end that link before making another
                     await asyncio.wait_for(self.adapter.disconnect(), 10.0)
@@ -141,6 +142,16 @@ class BleTransport:
         except Exception:
             log.warning("BLE disconnect failed")
 
+    @contextlib.asynccontextmanager
+    async def _take(self):
+        """_wlock, counted while waited for and while held."""
+        self._users += 1
+        try:
+            async with self._wlock:
+                yield
+        finally:
+            self._users -= 1
+
     # -- out ---------------------------------------------------------------------------------------------------------
     @contextlib.asynccontextmanager
     async def slot(self):
@@ -151,7 +162,7 @@ class BleTransport:
         if task is not None and self._slot_owner is task:
             yield
             return
-        async with self._wlock:
+        async with self._take():
             self._slot_owner = task
             try:
                 yield
@@ -176,9 +187,12 @@ class BleTransport:
             raise ConnectionError(f"BLE could not frame {cmd}: {exc}") from exc
         task = asyncio.current_task()
         held = task is not None and self._slot_owner is task      # this task already holds the lock (slot())
-        if no_wait and not held and self._wlock.locked():
+        # Not _wlock.locked(): that reads False between a release and the next waiter running, and an acquire then
+        # queues behind that waiter. A count of holders and waiters is exact, and nothing awaits between this test
+        # and _take() below, so a run command without the slot takes a free lock at once or is refused.
+        if no_wait and not held and self._users:
             raise BleBusy(f"BLE is busy with another message; {cmd} was not sent")
-        async with contextlib.nullcontext() if held else self._wlock:
+        async with contextlib.nullcontext() if held else self._take():
             if not self.connected:       # re-checked: a send queued behind one that timed out must not follow it
                 raise ConnectionError(f"BLE is {self.state}")
             if recheck is not None:

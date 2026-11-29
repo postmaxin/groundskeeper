@@ -717,3 +717,21 @@ async def test_the_controllers_slot_is_released_after_the_send_and_on_a_refusal(
     store.set_setting("control_enabled", True)
     assert (await c.send("pause", wait=False))["sent"] is True
     assert await asyncio.wait_for(lk.aread("get_map"), 1) == "ble"       # nothing is left holding the write lock
+
+
+@arun
+async def test_a_command_without_the_slot_does_not_slip_in_behind_a_queued_waiter(rig):
+    """Opus review of #78: Lock.locked() reads False between a release and the next waiter running, and an acquire
+    then queues behind that waiter. Released with a read still queued, a run command without the slot, sent in the
+    same loop step, is refused rather than queued."""
+    lk, cl, ad, *_ = await rig()
+    tr = lk.ble
+    held = tr._take()
+    await held.__aenter__()                           # another message holds the link
+    queued = asyncio.create_task(lk.aread("get_map", {"n": 2}))
+    await asyncio.sleep(0.01)                         # the read now waits for the lock
+    await held.__aexit__(None, None, None)            # released; the queued read has not run yet
+    with pytest.raises(ble.BleBusy):
+        await lk.acommand("pause", {})                # no await between the release and this
+    await queued
+    assert _topics(ad) == ["get_map"]
