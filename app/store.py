@@ -337,10 +337,11 @@ class Store:
         self.set_setting("runs_recomputed_v2", True)
         return n
 
-    def set_run_plan(self, run_id: int, session: str | None, progress_pct: float | None) -> None:
+    def set_run_plan(self, run_id: int, session: str | None, progress_pct: float | None,
+                     name: str | None = None) -> None:
         self.db.execute("UPDATE runs SET plan_session = COALESCE(?, plan_session), "
-                        "plan_progress_pct = COALESCE(?, plan_progress_pct) WHERE id = ?",
-                        (session, progress_pct, run_id))
+                        "plan_progress_pct = COALESCE(?, plan_progress_pct), plan = COALESCE(?, plan) WHERE id = ?",
+                        (session, progress_pct, name, run_id))
 
     def merge_runs(self, into_id: int, from_id: int, reopen: bool = False, from_stats=None) -> dict | None:
         """Join run `from_id` onto the earlier run `into_id` (one plan session that was recorded as two runs): its

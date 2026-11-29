@@ -183,6 +183,6 @@ channel name, which carries the robot's serial number.
 ### Bluetooth (not usable yet)
 
 The `ble_enabled` setting is **off** on a new install and nothing in this version can turn it into a connection: the
-panel has no Bluetooth driver yet (it is built in pieces, see ADR 0012). Only a signed-in person can set it, not an
+panel has no Bluetooth driver yet (it is built in pieces, see ADR 0014). Only a signed-in person can set it, not an
 API token. When a driver exists it will carry only run commands and reads, never a map write, and the cloud will
 still be used whenever it is connected.

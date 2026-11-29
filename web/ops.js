@@ -127,11 +127,16 @@ async function liveExtras(s) {
   if (ops.mode === "camera") {
     const away = !fc.pinned && (!fc.cam || fc.covered === false);
     if (away !== ops.camAway) { ops.camAway = away; syncLiveMode(); }
-    if (away) return [emergencyCard(s), camAwayCard(fc), statusCard(s), ...rest];
+    const show = emergencyShown(s), pinned = show && PHONE_LIVE.matches;
+    document.body.classList.toggle("ecpinned", pinned);
+    const ecard = show ? emergencyCard(s, pinned) : null;
+    if (away) return [ecard, camAwayCard(fc), statusCard(s), ...rest];
     drawCamStage(fc, s);
-    return [emergencyCard(s), miniMapCard(), statusCard(s), ...rest];
+    return [ecard, miniMapCard(), statusCard(s), ...rest];
   }
-  return [PHONE_LIVE.matches && runGoing(s) ? emergencyCard(s) : null, statusCard(s), ...rest, followCamCard(fc)];
+  const pinned = PHONE_LIVE.matches && runGoing(s);
+  document.body.classList.toggle("ecpinned", pinned);
+  return [pinned ? emergencyCard(s, true) : null, statusCard(s), ...rest, followCamCard(fc)];
 }
 
 /* ---------------------------------------------------------- live layout
@@ -150,7 +155,8 @@ function setLiveMode(mode) {
 
 function syncLiveMode() {
   // Drawing camera coverage and aligning imagery need the big map, so they show the map layout while they last.
-  const live = state.view === "live", cam = live && ops.mode === "camera" && !ops.camAway && !ops.drawing && !state.align;
+  const live = state.view === "live", cam = live && ops.mode === "camera" && !ops.camAway && !ops.drawing
+    && !state.align;
   const bar = $("#liveview");
   bar.hidden = !live;
   for (const b of $$("[data-mode]", bar)) {
@@ -241,7 +247,8 @@ const routeOk = (o) => (o.link ? !!o.link.commands : !!(o.cloud && o.cloud.state
 const noRouteWhy = (o) => [`No route to the robot: the Yarbo cloud is ${(o.cloud || {}).state || "not set up"}. `,
   h("a", { href: "#settings/robot" }, "Settings → Robot"), "."];
 
-function emergencyCard(s) {
+// pinned: on a phone during a run the card sits at the bottom of the screen, its buttons in one row (style.css).
+function emergencyCard(s, pinned = false) {
   const o = s.ops || {}, on = o.control_enabled;
   const act = s.activity, known = !!act && !s.lost_contact && s.state !== "waiting for data";
   const running = !!s.run || !["docked", "idle"].includes(act);
@@ -271,11 +278,13 @@ function emergencyCard(s) {
   const why = !on ? ["Control is off. ", h("a", { href: "#settings/safety" }, "Switch it on"), " to use these."]
             : !routeOk(o) ? noRouteWhy(o)
             : known && !can[main[0]] ? `Nothing to ${main[1].toLowerCase()}: the robot is ${s.state}.` : null;
-  return h("div", { class: "card ecard" },
+  return h("div", { class: `card ecard${pinned ? " pinned" : ""}` },
     button(main[0], main[1], main[2], held ? "pri huge" : "danger huge"),
-    h("div", { class: "ehalf" }, button("stop", "Stop", "■", ""), button("cmd_recharge", "Return to dock", "⌂", "")),
+    h("div", { class: "ehalf" }, button("stop", "Stop", "■", ""),
+      button("cmd_recharge", pinned ? "Dock" : "Return to dock", "⌂", "")),          // pinned: a third of a phone
     armedLabel ? h("p", { class: "armhint", role: "status" }, `Armed: tap “${armedLabel}” again within 4 seconds to send it.`)
-      : h("p", { class: "muted small", style: "margin:8px 0 0" }, why || "These need two taps: the first arms the button (it turns amber), the second sends."));
+      : h("p", { class: "muted small ehint", style: "margin:8px 0 0" }, why || (pinned ? "Two taps: the first arms, the second sends."
+        : "These need two taps: the first arms the button (it turns amber), the second sends.")));
 }
 
 // The second tap must come at least this long after the first: a bounce, a held key or a habitual double-click (500 ms
@@ -356,7 +365,9 @@ function drawReadiness(el, c, full, planId) {
   // The reasons beyond "control is off" (that one is said on its own when it is the only one).
   const reasons = (r.why || []).filter((x) => x.code !== "control_off");
   const [color, text] = r.would_send ? [GREEN, "Every start check passes"]
-    : reasons.length ? [reasons.some((x) => x.severity === "block") ? CORAL : AMBER, `Can't start: ${whyHead(reasons)}`]
+    : reasons.length ? [reasons.some((x) => x.severity === "block") ? CORAL : AMBER,
+        full ? (reasons.length > 1 ? `Can't start, for ${reasons.length} reasons:` : "Can't start:")   // the list says them
+        : `Can't start: ${whyHead(reasons)}`]
     : !r.enabled && r.reason === "ok" ? [MUTED, "Every start check passes (control is off, so nothing would be sent)"]
     : [hard ? CORAL : AMBER, `A start would be refused: ${r.reason}`];
   const head = h("span", { class: "readyhead small" }, dot(color), h("span", null, text));
@@ -499,15 +510,25 @@ function controlCard(s) {
   // Live re-renders on every status event, so the picked plan lives in ops.planId, not in the <select>.
   if (!plans.some((p) => p.id === ops.planId)) ops.planId = plans[0]?.id ?? null;
   const plan = plans.find((p) => p.id === ops.planId);
-  const startArgs = () => ({ plan_id: ops.planId });
-  const startLabel = plan ? `Start ${plan.name}` : "Start plan";
+  // The plan is read once, at the click, for both the confirmation's name and what is sent. This draw's `plan` can be
+  // a moment old: after another plan is picked, the redraw waits on the cameras, and a click in between used to open
+  // "Start <the old plan>" while sending the new one.
+  const startPicked = () => {
+    const p = (state.plansCache || []).find((x) => x.id === ops.planId);
+    openConfirm("start_plan", p ? `Start ${p.name}` : "Start plan", { plan_id: ops.planId });
+  };
   const disabled = !on || !routeOk(o);
-  const why = !on ? ["Control is switched off. ", h("a", { href: "#settings/safety" }, "Switch it on in Settings"), "."]
-            : !routeOk(o) ? noRouteWhy(o) : null;
   // Only what makes sense in the robot's state is offered; when the state is unknown, everything is (the server's
   // interlocks still decide).
-  const act = s.activity, known = !!act && !s.lost_contact && s.state !== "waiting for data";
+  const act = s.activity, known = stateKnown(s);
   const running = !!s.run || !["docked", "idle"].includes(act);
+  // A missing route is said once: by the start checks under Start when they are shown, else here.
+  // Only when those checks, as last asked (they are cached for 30 s), already show a refusal: a pass from before the
+  // route dropped would leave Start off with nothing saying why.
+  const shownChecks = plan ? ready.cache.get(String(plan.id))?.r : null;
+  const checksShown = (!known || !running) && plans.length && shownChecks && !shownChecks.would_send;
+  const why = !on ? ["Control is switched off. ", h("a", { href: "#settings/safety" }, "Switch it on in Settings"), "."]
+            : !routeOk(o) && !checksShown ? noRouteWhy(o) : null;
   const no = (ok, text) => (known && !ok ? text : null);
   const idle = {
     start_plan: no(!running, "A run is already going."),
@@ -516,51 +537,151 @@ function controlCard(s) {
     stop: no(running, `Nothing to stop: the robot is ${s.state}.`),
     cmd_recharge: no(!NOT_DOCKABLE.has(act), act === "docked" ? "Already on the dock." : `Already on its way: ${s.state}.`),
   };
-  // A touch screen never shows a disabled button's title, so the same reasons go in one line under the grid
-  // (.whyline). The button's name replaces "Nothing to pause:", so buttons off for the same state share one entry
-  // ("Pause, Stop: the robot is docked."). Control off and no plans already say so above the buttons.
-  const labels = { start_plan: "Start", pause: "Pause", resume: "Resume", stop: "Stop",
-    cmd_recharge: "Return to dock" };
-  const offWhy = new Map();
-  for (const [cmd, text] of Object.entries(idle)) {
-    const t = text?.replace(/^Nothing to \w+: /, "");
-    if (t) offWhy.set(t, [...(offWhy.get(t) || []), labels[cmd]]);
-  }
-  const whyLine = [...offWhy].map(([t, names]) => `${names.join(", ")}: ${t[0].toLowerCase()}${t.slice(1)}`).join(" ");
-  const btn = (cmd, label, args) => h("button", { type: "button", class: "btn", "data-key": `ctl-${cmd}`,
-    disabled: disabled || !!idle[cmd] || null,
-    title: idle[cmd] || null, onclick: () => openConfirm(cmd, label, args) }, label);
-  return h("div", { class: "card" },
-    h("p", { class: "label" }, "Control"),
+  // One main action per state, and a button only where it does something: docked, the plan and Start; a run going,
+  // Pause (or Resume when held) and Return to dock, with Stop on a row of its own, never next to Start. A button the
+  // state rules out is left out rather than shown greyed. Where the emergency card is on screen (the camera layout, a
+  // phone during a run) it holds the run's buttons, so this card does not repeat them.
+  const showStart = !known || !running;
+  const showRun = (!known || running) && !emergencyShown(s);
+  const held = known && HELD.has(act);
+  const btn = (cmd, label, cls = "") => (idle[cmd] ? null : h("button", { type: "button", class: `btn ${cls}`.trim(),
+    "data-key": `ctl-${cmd}`, disabled: disabled || null, onclick: () => openConfirm(cmd, label) }, label));
+  const runPlan = s.run?.plan?.plan_id != null ? (state.plansCache || []).find((p) => p.id === s.run.plan.plan_id) : null;
+  const pct = s.run?.plan?.progress_pct, left = s.run?.plan?.left_s;
+  const runLine = known && running ? h("div", { class: "ctlrun" },
+    h("span", { class: "ctlrunname" }, runPlan ? runPlan.name : held ? "Plan held" : s.state),
+    pct !== null && pct !== undefined ? h("span", { class: "muted small mono" },
+      `${num(pct)}% of the plan${left ? ` · about ${dur(left)} left` : ""}`) : null) : null;
+  // The emergency card has no Resume while the state is unknown (it shows Pause then), so this card keeps it.
+  const runButtons = !showRun ? (!known && emergencyShown(s) ? [btn("resume", "Resume")] : null) : held
+    ? [btn("resume", "Resume…", "pri wide"), h("div", { class: "ctlgrid" }, btn("cmd_recharge", "Return to dock"),
+        btn("stop", "Stop", "stopbtn"))]
+    : [h("div", { class: "ctlgrid" }, btn("pause", "Pause"), btn("cmd_recharge", "Return to dock"),
+        known ? null : btn("resume", "Resume")), btn("stop", "Stop", "stopbtn wide")];
+  // During a run with the emergency card on screen, the run's buttons are there (with what is in their way: control
+  // off, no route) and its progress is in the status card: this card has nothing left.
+  if (known && running && emergencyShown(s)) return null;
+  const batt = s.robot?.battery;
+  return h("div", { class: `card${held ? " attention" : ""}` },
+    h("div", { class: "row gap", style: "justify-content:space-between;align-items:baseline" },
+      h("p", { class: "label", style: "margin:0" }, "Control"),
+      known ? h("span", { class: "small", "data-key": "control-state" },
+        h("span", { style: `color:${stateColor(s)}` }, s.pause_reason ? `paused: ${s.pause_reason}` : s.state),
+        typeof batt === "number" ? h("span", { class: "muted" }, ` · ${num(batt)}%`) : null) : null),
     why ? h("p", { class: "muted small" }, why) : null,
-    plans.length ? [
+    showStart ? (plans.length ? [
       h("label", { for: "ctlplan", class: "muted small" }, "Plan"),
       h("select", { id: "ctlplan", class: "field", "data-key": "ctl-plan",
         onchange: (e) => { ops.planId = Number(e.target.value); closeConfirm(); refreshLive(); } },
         plans.map((p) => h("option", { value: p.id, selected: p.id === ops.planId || null }, p.name))),
       h("p", { class: "muted small", style: "margin:-4px 0 8px" }, `Mows ${planAreas(plan) || "no areas"}`),
+      h("button", { type: "button", class: "btn pri wide ctlstart", "data-key": "ctl-start_plan",
+        disabled: disabled || !plan || !!idle.start_plan || null, title: idle.start_plan || null,
+        onclick: startPicked }, plan ? `Start ${plan.name}…` : "Start plan…"),
       readinessView(plan.id)]
       : h("p", { class: "muted small" }, "No plans on the robot. Make them in the Yarbo app; they appear here (",
-          h("a", { href: "#help/not-yet" }, "the panel cannot make plans yet"), ")."),
-    h("div", { class: "ctlgrid" },
-      h("button", { type: "button", class: "btn pri wide", "data-key": "ctl-start_plan",
-        disabled: disabled || !plan || !!idle.start_plan || null, title: idle.start_plan || null,
-        onclick: () => openConfirm("start_plan", startLabel, startArgs()) }, plan ? `Start ${plan.name}…` : "Start plan…"),
-      btn("pause", "Pause"), btn("resume", "Resume"), btn("stop", "Stop"), btn("cmd_recharge", "Return to dock")),
-    whyLine ? h("p", { class: "whyline muted tiny", style: "margin-top:6px" }, whyLine) : null);
+          h("a", { href: "#help/not-yet" }, "the panel cannot make plans yet"), ").")) : null,
+    runLine,
+    runButtons ? h("div", { class: "ctlrunbtns" }, runButtons) : null,
+    // Stopped out in the yard (idle, off the dock): no run, but it can still be sent home.
+    known && !running && !idle.cmd_recharge && !emergencyShown(s)
+      ? h("div", { class: "ctlrunbtns" }, btn("cmd_recharge", "Return to dock")) : null);
+}
+
+// The emergency card (two-tap Pause, Stop, Return to dock) is on screen: in the camera layout while a run goes (or the
+// state is unknown), and on a phone while a run goes, where it is pinned to the bottom of the screen in both layouts.
+// Docked or idle none of its buttons would do anything, so it is not shown then (the Control card has Start and, out in
+// the yard, Return to dock). The camera layout keeps it while the state is unknown: everything is offered then.
+function emergencyShown(s) {
+  if (ops.mode === "camera") return runGoing(s) || !stateKnown(s);
+  return PHONE_LIVE.matches && runGoing(s);
+}
+
+function stateKnown(s) {
+  return !!s.activity && !s.lost_contact && s.state !== "waiting for data";
 }
 
 /* A command's confirmation is a modal over the page (it used to open under the buttons, below the fold on a phone or
    in the camera layout). It lives outside Live, so the redraw on every status event leaves it alone; Esc, Cancel or a
    tap outside closes it. Its head says whether the command would go; Send is offered only when it would (soft
    checks: once the override is ticked), so a refused start is never a button that seems to do nothing. */
+// A run that ended one of these ways says nothing about where to pick the plan up: it finished, or the panel stopped
+// watching before the robot did.
+const NO_LEFT_OFF = new Set(["plan finished", "recorder restarted", "paused, not resumed"]);
+
+// How far the newest run got, when it was this plan and ended before the plan finished: {pct, ended}, else null. pct
+// is the robot's last progress reading (area done of the plan's area, asked once a minute), rounded down so a start
+// there overlaps rather than skips. Not offered after a run this panel itself started part-way (the control log,
+// newest first): what the robot reports as progress after such a start is not known yet.
+function leftOffAt(run, planId, log) {
+  if (!run || !run.ended || NO_LEFT_OFF.has(run.end_reason)) return null;
+  if (!String(run.plan_session || "").startsWith(`${planId}:`)) return null;
+  if (typeof run.plan_progress_pct !== "number") return null;
+  const startPct = (l) => { try { return JSON.parse(l.args).start_percent; } catch { return null; } };
+  // The robot can take a few minutes to act on a start, and the run opens when it does.
+  const start = (log || []).find((l) => l.cmd === "start_plan" && l.sent && l.ts <= run.started + 60
+                                        && l.ts >= run.started - 600);
+  if (start && startPct(start)) return null;
+  const pct = Math.floor(run.plan_progress_pct);
+  return pct >= 1 && pct <= 99 ? { pct, ended: run.ended } : null;
+}
+
+async function lastRunLeftOff(planId) {
+  try {
+    const [runs, log] = await Promise.all([getJSON("/api/runs?limit=1"), getJSON("/api/control/log?limit=50")]);
+    return leftOffAt((runs.runs || [])[0], planId, log.log);
+  } catch { return null; }    // no hint; the box is left empty
+}
+
+// A typed start point: a whole number from 1 to 99, else null (0 is the beginning, which has its own button).
+function startPct(text) {
+  const t = String(text ?? "").trim();
+  if (!/^\d{1,2}$/.test(t)) return null;
+  const v = Number(t);
+  return v >= 1 && v <= 99 ? v : null;
+}
+
+// One place makes both what the confirmation says and what Send sends, so the two cannot differ. A start from the
+// beginning carries no start point at all, as before.
+function startChoice(base, planId, pct) {
+  return { label: pct ? `${base} from ${pct}%` : base,
+           args: pct ? { plan_id: planId, start_percent: pct } : { plan_id: planId } };
+}
+
+// Another start point picked in the confirmation: the checks are asked again for exactly what Send would now send, and
+// Send is off until they are back. An override ticked for the earlier choice does not carry over.
+function pickStartPoint(c, pct) {
+  if (c.sending) return undefined;      // Send was pressed: what is on its way cannot be changed any more
+  c.startAt.pct = pct;
+  c.startAt.invalid = false;
+  ({ label: c.label, args: c.args } = startChoice(c.startAt.base, c.startAt.planId, pct));
+  c.preview = null; c.error = null; c.override = false;
+  drawConfirm();
+  return previewConfirm(c);
+}
+
+// What the command would face (reads only). An answer for args that were replaced meanwhile is dropped: the checks on
+// screen must be the ones for what Send sends.
+async function previewConfirm(c) {
+  const args = c.args;
+  let preview = null, error = null;
+  try { preview = await postJSON("/api/control/preview", { cmd: c.cmd, args }); }
+  catch (e) { error = e.message; }
+  if (ops.confirm !== c || c.args !== args) return;
+  c.preview = preview; c.error = error;
+  drawConfirm();
+}
+
 async function openConfirm(cmd, label, args = {}, previewOnly = false) {
   closeConfirm();
   const opener = document.activeElement;
   const box = h("div", { class: "imgdialogbox confirmbox", role: "dialog", "aria-modal": "true", "aria-labelledby": "confirm-title" });
   const overlay = h("div", { class: "imgdialog", onclick: (e) => { if (e.target === overlay) closeConfirm(); } });
   const onKey = (e) => { if (e.key === "Escape") closeConfirm(); };
-  const c = ops.confirm = { cmd, label, args, previewOnly, preview: null, override: false, box,
+  // A start a person is about to send can begin part-way through the plan: picked here, for this one start.
+  const startAt = cmd === "start_plan" && !previewOnly
+    ? { base: label, planId: args.plan_id, pct: 0, leftOff: null, mode: "begin", typed: null, invalid: false } : null;
+  const c = ops.confirm = { cmd, label, args, previewOnly, preview: null, override: false, box, startAt,
     close: () => {
       overlay.remove();
       document.removeEventListener("keydown", onKey);
@@ -572,8 +693,12 @@ async function openConfirm(cmd, label, args = {}, previewOnly = false) {
   document.body.append(overlay);
   document.addEventListener("keydown", onKey);
   drawConfirm();
-  try { c.preview = await postJSON("/api/control/preview", { cmd, args }); } catch (e) { c.error = e.message; }
-  if (ops.confirm === c) drawConfirm();
+  if (startAt) {
+    lastRunLeftOff(startAt.planId).then((v) => {
+      if (v && ops.confirm === c) { startAt.leftOff = v; drawConfirm(); }
+    });
+  }
+  await previewConfirm(c);
 }
 
 function closeConfirm() {
@@ -585,31 +710,102 @@ function closeConfirm() {
 function drawConfirm() {
   const c = ops.confirm, p = c.preview;
   const softOnly = p && !p.would_send && p.checks.every((x) => x.hard ? x.ok === true : true);
-  const canSend = p && p.enabled && (p.would_send || (softOnly && c.override && c.cmd === "start_plan"));
-  const head = !p ? null
-    : p.would_send ? h("p", { class: "small", style: `color:${GREEN};margin:0 0 6px` }, "Every check passes.")
-    : softOnly && !c.previewOnly && c.cmd === "start_plan" ? h("p", { class: "small", style: `color:${AMBER};margin:0 0 6px` },
-        `Only soft checks fail (${p.reason}). Tick the override below to start anyway.`)
-    : h("p", { class: "small", style: `color:${CORAL};margin:0 0 6px` }, h("b", null, "Can't send: "), p.reason);
+  const start = c.cmd === "start_plan";
+  const canSend = p && p.enabled && !c.startAt?.invalid
+    && (p.would_send || (softOnly && c.override && start));
+  // A typed start point: keep the caret in the box across the redraw its own checks cause.
+  const typing = document.activeElement?.dataset?.key === "confirm-from" ? document.activeElement : null;
+  const caret = typing ? [typing.selectionStart, typing.selectionEnd, typing.selectionDirection] : null;
   fill(c.box,
-    h("h3", { id: "confirm-title" }, c.previewOnly ? `Gate check · ${c.label}` : `Send “${c.label}”?`),
+    h("h3", { id: "confirm-title" }, c.previewOnly ? `Gate check · ${c.label}`
+      : start ? `${c.startAt?.base || c.label}?` : `Send “${c.label}”?`),
     c.error ? h("p", { class: "small", style: `color:${CORAL}` }, c.error) : null,
-    head,
-    p ? checkList(p.checks) : h("p", { class: "muted small" }, "Checking interlocks…"),
+    c.startAt ? startAtRow(c) : null,
+    c.startAt?.invalid ? null : p ? checksBlock(c, p) : h("p", { class: "muted small" }, "Checking interlocks…"),
     p && !p.enabled ? h("p", { class: "muted small" }, "Control is switched off; nothing will be sent.") : null,
     !c.previewOnly && softOnly && c.cmd === "start_plan" ? h("label", { class: "row gap small" },
       h("input", { type: "checkbox", checked: c.override || null, onchange: (e) => { c.override = e.target.checked; drawConfirm(); } }),
-      "Override the soft checks above") : null,
+      start ? "Start anyway" : "Override the soft checks above") : null,
     h("div", { class: "row gap", style: "justify-content:flex-end;margin-top:12px" },
       h("button", { type: "button", class: "btn", onclick: closeConfirm }, c.previewOnly ? "Close" : "Cancel"),
-      c.previewOnly ? null : h("button", { type: "button", class: "btn pri", disabled: !canSend || null, onclick: async (e) => {
-        e.target.disabled = true;
-        try { reportSend(await postJSON("/api/control/send", { cmd: c.cmd, args: c.args, confirm: true, override: c.override }), c.label); }
+      // c.sending: once Send is pressed nothing in the dialog can send again or change what is sent. The redraw
+      // (a start point's checks coming back, the override box) would otherwise rebuild Send as enabled while the
+      // first request is still on its way, and a second click would publish a second command.
+      c.previewOnly ? null : h("button", { type: "button", class: "btn pri", "data-key": "confirm-send",
+        disabled: !canSend || c.sending || null,
+        onclick: async () => {
+        c.sending = true;
+        drawConfirm();
+        try {
+          reportSend(await postJSON("/api/control/send", { cmd: c.cmd, args: c.args, confirm: true,
+                                                            override: c.override }), c.label);
+        }
         catch (err) { toast(err.message); }
         if (ops.confirm === c) closeConfirm();
         refreshLive();
-      } }, "Send")));
-  if (!c.box.contains(document.activeElement)) c.box.querySelector("button:not([disabled])")?.focus();  // a redraw drops focus
+      } }, start ? (c.startAt?.pct ? `Start from ${c.startAt.pct}%` : "Start") : "Send")));
+  const box = c.box.querySelector?.('[data-key="confirm-from"]');
+  if (typing && box) { box.focus(); box.setSelectionRange?.(...caret); }     // where the caret was, not the end
+  else if (!c.box.contains(document.activeElement)) c.box.querySelector("button:not([disabled])")?.focus();  // a redraw drops focus
+}
+
+// The checks as one line: all pass (a green dot), or how many fail, each failing one spelled out with its reason.
+// "Show all" opens the full list.
+function checksBlock(c, p) {
+  const checks = p.checks || [];
+  const fails = checks.filter((x) => (x.hard ? x.ok !== true : x.ok === false));
+  const hard = fails.some((x) => x.hard);
+  const what = c.cmd === "start_plan" ? "start checks" : "checks";
+  const head = !fails.length ? `All ${checks.length} ${what} pass`
+    : `${checks.length - fails.length} of ${checks.length} ${what} pass`;
+  return h("div", { class: "checksum" },
+    h("button", { type: "button", class: "checkshead", "aria-expanded": String(!!c.showAll), "data-key": "confirm-checks",
+      onclick: () => { c.showAll = !c.showAll; drawConfirm(); } },
+      dot(!fails.length ? GREEN : hard ? CORAL : AMBER), h("span", { style: "flex:1" }, head),
+      h("span", { class: "muted small" }, c.showAll ? "Hide ▴" : "Show all ▾")),
+    fails.length && !c.showAll ? h("ul", { class: "checkfails" }, fails.map((x) => h("li", null,
+      h("b", { style: `color:${x.hard ? CORAL : AMBER}` }, x.name), x.detail ? `: ${x.detail}` : null,
+      x.hard ? null : h("span", { class: "muted" }, c.cmd === "start_plan" ? " (soft: you can start anyway)" : " (soft)"))))
+      : null,
+    c.showAll ? checkList(checks) : null);
+}
+
+// The confirmation's "Start at" list. It lives in the dialog, not on Live: Live redraws on every status event, which
+// would shut an open list, and here the choice is in view when Send is pressed.
+function startAtRow(c) {
+  const s = c.startAt, left = s.leftOff, part = s.mode === "part";
+  const day = left ? new Date(left.ended * 1000).toLocaleDateString([], { month: "short", day: "numeric" }) : "";
+  const typed = (text) => {
+    if (c.sending) return;
+    s.typed = text;
+    const v = startPct(text);
+    if (v === null) { s.invalid = true; c.preview = null; drawConfirm(); return; }
+    if (v !== s.pct || s.invalid) pickStartPoint(c, v);
+  };
+  const seg = (mode, label, key) => h("button", { type: "button", class: s.mode === mode ? "on" : null,
+    "aria-pressed": String(s.mode === mode), "data-key": key, disabled: c.sending || null,
+    onclick: () => {
+      if (s.mode === mode) return;
+      s.mode = mode;
+      if (mode === "begin") { s.invalid = false; pickStartPoint(c, 0); return; }
+      typed(s.typed ?? (left ? String(left.pct) : ""));
+    } }, label);
+  return h("div", { class: "startat" },
+    h("span", { class: "muted small" }, "Start at"),
+    h("div", { class: "seg fullseg", role: "group", "aria-label": "Start at" },
+      seg("begin", "The beginning", "confirm-begin"), seg("part", "Part-way", "confirm-part")),
+    part ? [
+      h("label", { class: "row gap", style: "align-items:center;margin:8px 0 0" },
+        h("span", null, "From"),
+        h("input", { class: "field pctbox", type: "text", inputmode: "numeric", maxlength: "2", "data-key": "confirm-from",
+          value: s.typed ?? "", disabled: c.sending || null,
+          "aria-invalid": s.invalid && String(s.typed ?? "").trim() ? "true" : null,      // empty: not wrong yet
+          oninput: (e) => typed(e.target.value) }),
+        h("span", null, "% of the plan")),
+      h("p", { class: "muted small", style: "margin:4px 0 0" },
+        s.invalid ? "A whole number from 1 to 99."
+        : left && s.pct === left.pct ? `Filled in from the last run: it stopped at ${left.pct}% (${day}).`
+        : left ? `The last run stopped at ${left.pct}% (${day}).` : "A whole number from 1 to 99.")] : null);
 }
 
 function refreshLive() {
