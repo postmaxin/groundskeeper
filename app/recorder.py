@@ -1465,7 +1465,8 @@ class Recorder:
                 if now - self._plan_asked > (5 if self._plan_due else PLAN_POLL_S):
                     self._plan_asked, self._plan_due = now, False
                     try:
-                        self._sent["get_plan_feedback"] = now
+                        if self.link is None:               # with a link its send-specific mark stands
+                            self._sent["get_plan_feedback"] = now
                         await self._send_read("get_plan_feedback")
                     except Exception as exc:
                         log.warning("plan status request failed: %s", exc)
@@ -1485,7 +1486,8 @@ class Recorder:
                     and now - self.last_poll_at > max(1.0, interval / 2)):
                 self.last_poll_at = now
                 try:
-                    self._sent["get_device_msg"] = now
+                    if self.link is None:               # with a link its send-specific mark stands
+                        self._sent["get_device_msg"] = now
                     await self._send_read("get_device_msg")
                 except Exception as exc:
                     log.warning("poll failed: %s", exc)
