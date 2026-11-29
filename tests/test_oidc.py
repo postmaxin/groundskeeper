@@ -271,6 +271,19 @@ def test_a_provider_that_is_down_is_asked_once_per_interval_not_once_per_start(p
     assert sign_in(p).status_code == 303 and signed_in(p)
 
 
+def test_a_discovery_with_an_unparseable_endpoint_is_a_provider_error_and_is_remembered(panel):
+    p = panel()
+    asked = []
+
+    def broken(request):
+        asked.append(1)
+        return httpx.Response(200, json={**p.idp.config(), "jwks_uri": "https://["})
+    main.app.state.oidc._http = httpx.AsyncClient(transport=httpx.MockTransport(broken))
+    for _ in range(3):
+        assert refused(p.c.get("/api/auth/oidc/start", follow_redirects=False)) == "provider"
+    assert len(asked) == 1
+
+
 def test_a_provider_that_names_no_key_id_works_with_its_one_key(panel):
     p = panel()
     p.idp.published, p.idp.kid = [(p.idp.key, None)], None

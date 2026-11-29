@@ -84,7 +84,10 @@ def _list(name: str) -> frozenset[str]:
 
 
 def _https(url: str) -> bool:
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:                 # an unmatched bracket in the host, such as "https://["
+        return False
     return parts.scheme == "https" and bool(parts.netloc)
 
 
