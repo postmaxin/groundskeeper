@@ -113,10 +113,12 @@ class RobotLink:
         self._command_checks(cmd, payload)
         return self._send(cmd, payload)
 
-    async def acommand(self, cmd: str, payload: dict) -> str:
-        """A run command (Controller only) that may take the BLE route. Returns the route it went."""
+    async def acommand(self, cmd: str, payload: dict, recheck=None) -> str:
+        """A run command (Controller only) that may take the BLE route. Returns the route it went. `recheck` is the
+        caller's last word, asked again right before anything goes out on either route (see BleTransport.publish):
+        whatever it raises refuses the command with nothing sent."""
         self._command_checks(cmd, payload)
-        return await self._asend(cmd, payload)
+        return await self._asend(cmd, payload, recheck=recheck)
 
     def write_command(self, cmd: str, payload: dict, route: str | None = None) -> str:
         """A captured write (MapWriter only). Returns the route it went. `route` is the write's route so far (MapWriter
@@ -150,12 +152,20 @@ class RobotLink:
             raise
         return self._sent(cmd, route, reading)
 
-    async def _asend(self, cmd: str, payload: dict, reading: bool = False) -> str:
+    async def _asend(self, cmd: str, payload: dict, reading: bool = False, recheck=None) -> str:
         route, transport, undo = self._begin(cmd, reading, False, ble=True)
+
+        def last_word() -> None:
+            if route == ROUTE_BLE and self.ble_enabled() is not True:
+                raise NoRoute("Bluetooth was switched off before the command went")   # never moved to the cloud
+            if recheck is not None:
+                recheck()
+
         try:
             if route == ROUTE_BLE:
-                await transport.publish(cmd, payload)    # awaited on this loop; the cloud's publish never blocks
+                await transport.publish(cmd, payload, recheck=last_word)   # awaited on this loop
             else:
+                last_word()                              # no await from here to the publish, which never blocks
                 transport.publish(cmd, payload)
         except DeliveryUncertain:
             raise                        # it may still arrive: its echo is still ours

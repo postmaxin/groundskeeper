@@ -502,3 +502,128 @@ async def test_a_reconnect_after_a_timeout_tears_the_old_link_down_first(rig, mo
         await lk.ble.publish("pause", {})
     await lk.ble.connect("Yarbo-test")
     assert order == ["disconnect", "connect"] and lk.ble_up()
+
+
+# -- what was decided before the await is asked again once the write lock is held (CodeRabbit on #78) ----------------
+
+def _controller(lk, writing=lambda: False, state=None):
+    from app.store import Store
+    import tempfile
+    store = Store(tempfile.mkdtemp())
+    store.set_setting("control_enabled", True)
+
+    async def context(args):
+        return {"snapshot_age_s": 1, "route_state": "connected", "plans": [{"id": 1}], "error_code": 0, "battery": 90,
+                "running": True, "yard": {"ok": True, "detail": "clear"}, "phone_app_active": False,
+                "conditions": "Dry", "presence": True, "writing": False}
+
+    c = control.Controller(store, lk, context, lambda cmd: asyncio.get_running_loop().create_future(),
+                           state or (lambda: {"planning": 1, "planning_paused": 0}))
+    c.writing = writing
+    return c, store
+
+
+async def _hold_the_write_lock(ad, lk):
+    """Starts a read whose write hangs until released, so the next send queues behind it on the write lock."""
+    release, started = asyncio.Event(), asyncio.Event()
+    real = ad.write
+
+    async def held(data):
+        started.set()
+        await release.wait()
+        await real(data)
+
+    ad.write = held
+    first = asyncio.create_task(lk.aread("get_map"))
+    await started.wait()
+    ad.write = real                                  # only the first send hangs
+    return first, release
+
+
+def _topics(ad):
+    return [t for t, _ in ad.sent_topics()]
+
+
+@arun
+async def test_control_switched_off_while_a_ble_send_waits_for_the_lock_refuses_it_unwritten(rig):
+    lk, cl, ad, got, marked = await rig()
+    c, store = _controller(lk)
+    first, release = await _hold_the_write_lock(ad, lk)
+    send = asyncio.create_task(c.send("pause", wait=False))
+    await asyncio.sleep(0.05)                        # past the controller's checks, waiting on the BLE write lock
+    store.set_setting("control_enabled", False)      # a person switches Control off meanwhile
+    release.set()
+    out = await send
+    await first
+    assert out["sent"] is False and "control is switched off" in out["refused"]
+    assert _topics(ad) == ["get_map"] and cl.sent == [] and lk.last_command is None
+    assert lk.ble_up() is True                       # nothing went, so the link is not left uncertain
+
+
+@arun
+async def test_bluetooth_switched_off_while_a_send_waits_refuses_it_and_does_not_move_it_to_the_cloud(rig):
+    lk, cl, ad, got, marked = await rig(cloud="connected")
+    enabled = [True]
+    lk.ble_enabled = lambda: enabled[0]
+    cl.state, cl.connected = "signed out", False     # BLE is the only route when the send starts
+    first, release = await _hold_the_write_lock(ad, lk)
+    send = asyncio.create_task(lk.acommand("pause", {}))
+    await asyncio.sleep(0.05)
+    enabled[0] = False
+    cl.state, cl.connected = "connected", True       # the cloud comes back too: still no second route for this send
+    release.set()
+    with pytest.raises(NoRoute, match="Bluetooth was switched off"):
+        await send
+    await first
+    assert _topics(ad) == ["get_map"] and cl.sent == []
+
+
+@arun
+async def test_a_map_write_started_while_a_start_waits_for_the_lock_refuses_the_start(rig):
+    lk, cl, ad, got, marked = await rig()
+    writing = [False]
+    c, _ = _controller(lk, writing=lambda: writing[0])
+    first, release = await _hold_the_write_lock(ad, lk)
+    send = asyncio.create_task(c.send("resume", wait=False))
+    await asyncio.sleep(0.05)
+    writing[0] = True                                # MapWriter takes its lock meanwhile
+    release.set()
+    out = await send
+    await first
+    assert out["sent"] is False and out.get("refused") == "a write to the robot is in progress", out
+    assert _topics(ad) == ["get_map"] and c.start_out is None   # nothing went, so no start holds later writes
+
+
+@arun
+async def test_an_error_inside_the_recheck_refuses_the_send_with_nothing_written(rig):
+    lk, cl, ad, got, marked = await rig()
+
+    def broken():
+        raise RuntimeError("could not tell")
+
+    with pytest.raises(RuntimeError):
+        await lk.acommand("pause", {}, recheck=broken)
+    assert ad.writes == [] and lk.last_command is None and lk.ble_up() is True
+
+
+@arun
+async def test_a_send_cancelled_mid_write_is_audited_and_still_counts_as_a_persons_takeover(rig):
+    lk, cl, ad, *_ = await rig()
+    c, store = _controller(lk)
+    started = asyncio.Event()
+
+    async def hang(data):
+        started.set()
+        await asyncio.sleep(30)
+
+    ad.write = hang
+    before = c.last_human_cmd_at
+    t = asyncio.create_task(c.send("pause", wait=False))
+    await started.wait()
+    t.cancel()                                       # a shutdown cancels the task while the command goes out
+    with pytest.raises(asyncio.CancelledError):
+        await t
+    assert c.last_human_cmd_at > before
+    rows = store.control_log(10)
+    assert len(rows) == 1 and rows[0]["cmd"] == "pause", rows       # a cancelled send still leaves its audit row
+    assert "uncertain" in str(rows[0]["result"]) and "may or may not have been delivered" in str(rows[0]["result"])

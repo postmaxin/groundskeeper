@@ -135,9 +135,12 @@ class BleTransport:
             log.warning("BLE disconnect failed")
 
     # -- out ---------------------------------------------------------------------------------------------------------
-    async def publish(self, cmd: str, payload: dict) -> None:
+    async def publish(self, cmd: str, payload: dict, recheck=None) -> None:
         """Only app.link.RobotLink calls this, after its checks. Raises ConnectionError when the message did not all go;
-        it is never sent again (the link does not retry or fall back to the cloud). Awaited on the caller's loop."""
+        it is never sent again (the link does not retry or fall back to the cloud). Awaited on the caller's loop.
+        `recheck`: called once the write lock is held and before the first chunk, because a send can wait here behind
+        another one and what the caller decided before may no longer hold. Whatever it raises refuses the send with
+        nothing written (an error inside it refuses too: fail closed)."""
         if not allowed(cmd):
             raise ConnectionError(f"BLE does not carry {cmd}")
         if not self.connected:
@@ -150,6 +153,8 @@ class BleTransport:
         async with self._wlock:
             if not self.connected:       # re-checked: a send queued behind one that timed out must not follow it
                 raise ConnectionError(f"BLE is {self.state}")
+            if recheck is not None:
+                recheck()                # e.g. Control or Bluetooth switched off while this send waited for the lock
             try:
                 await asyncio.wait_for(self._write_all(chunks), SEND_TIMEOUT_S)   # the whole message, not each chunk
             except asyncio.CancelledError:

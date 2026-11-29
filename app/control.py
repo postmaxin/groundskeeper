@@ -439,6 +439,27 @@ class Controller:
         return (f"{CATALOGUE[s['cmd']]['label']} was sent {age:.0f} s ago and the robot does not show the plan running "
                 f"yet; try again in a moment (writes wait up to {LATE_WATCH_S // 60} min after a start)")
 
+    def _last_word(self, cmd: str) -> None:
+        """Asked just before the send, and again by the link right before anything goes out (the BLE route can wait
+        for its write lock): Control still on, and no write to the robot started meanwhile (#69)."""
+        if not self.enabled():
+            raise Refused("control is switched off (Settings → Safety)")
+        if cmd in ("start_plan", "resume") and self.writing():
+            raise Refused("a write to the robot is in progress")
+
+    def _cancelled_send(self, cmd: str, args: dict, actor: str, fut) -> None:
+        """The send's task was cancelled while the command was going out (a shutdown, say). On BLE part or all of it
+        may be out, so it is audited like an uncertain delivery, and a person's command still counts as a takeover."""
+        if actor != "guard" and cmd not in RUN_NEUTRAL:
+            self.last_human_cmd_at = time.time()
+        fut.cancel()
+        result = {"sent": False, "cmd": cmd, "error": "cancelled while sending; it may or may not have been delivered",
+                  "uncertain": True}
+        try:
+            self.store.log_control(actor, "unknown", cmd, json.dumps(args), result)
+        except Exception:
+            log.exception("could not write the audit row for a cancelled send")
+
     async def send(self, cmd: str, args: dict | None = None, actor: str = "user", override: bool = False,
                    wait: bool | str = True) -> dict:
         """wait=True waits for the robot's state to confirm it. wait=False returns as soon as it is out (the caller
@@ -446,6 +467,7 @@ class Controller:
         publishing the outcome as `last` (the panel's buttons: a browser request is not held open for a minute)."""
         args = args or {}
         started = time.time()
+        mine = None
         async with self._lock:
             try:
                 if cmd in HARD_BLOCKED:
@@ -469,15 +491,23 @@ class Controller:
                 ok, reason = verdict(checks, override=override and actor == "user")
                 if not ok:
                     raise Refused(reason, checks)
-                if cmd in ("start_plan", "resume") and self.writing():
-                    # Asked again now, with no await before the send: the context above was read before a write
-                    # could have taken the writer's lock (#69).
-                    raise Refused("a write to the robot is in progress")
+                self._last_word(cmd)
                 payload = payload_for(cmd, args)
                 fut = self._expect(cmd)
                 if cmd in ("start_plan", "resume"):
-                    self.start_out = {"cmd": cmd, "at": time.time()}   # before the send: a send that fails half-way holds too
-                route = await self.link.acommand(cmd, payload)
+                    mine = self.start_out = {"cmd": cmd, "at": time.time()}   # before the send: a send that fails half-way holds too
+                try:
+                    # The link asks _last_word again right before anything goes out: on BLE this await can wait
+                    # behind another send, and Control or a write can change meanwhile.
+                    route = await self.link.acommand(cmd, payload, recheck=lambda: self._last_word(cmd))
+                except asyncio.CancelledError:
+                    self._cancelled_send(cmd, args, actor, fut)
+                    raise
+                except Refused:
+                    fut.cancel()
+                    if mine is not None and self.start_out is mine:
+                        self.start_out = None     # refused before anything went: no start to wait for
+                    raise
                 # A run-neutral command (RUN_NEUTRAL) must not look like a person taking over (the guards,
                 # ops._people_cmd_at, would stop retrying a pause or dock that didn't take).
                 if actor != "guard" and cmd not in RUN_NEUTRAL:

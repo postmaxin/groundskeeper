@@ -39,6 +39,10 @@ guard, interlock and command check applies unchanged. There is no second doorway
 - A BLE send is awaited on the panel's own event loop (`RobotLink.acommand()` and `aread()`), never run on a
   thread of its own that the caller blocks on, so a slow Bluetooth write cannot stall the panel (#77). The
   synchronous `command()` and `read()` are cloud only.
+- Because a BLE send can wait behind another one for the write lock, the Controller's last checks (Control on,
+  no map write in progress) and the `ble_enabled` setting are asked again once the lock is held, before the
+  first chunk; a failed or broken check refuses the command with nothing written. A send cancelled while it
+  goes out is audited as possibly delivered.
 - No real robot data, keys or pairing secrets in code, docs or tests.
 - No code is written, and none of the framing is trusted, until the framing captures below are done. Map writes
   need the later write captures too.
