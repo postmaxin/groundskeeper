@@ -11,6 +11,11 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
   write** (#66). The check that drops a serial the new account doesn't list now waits until the write has finished,
   as it already did while a run is open.
 
+### Documented
+
+- **Behind a TLS proxy, send `X-Forwarded-Proto: https`** (#14). Without it the password sign-in cookie isn't
+  Secure. The reverse-proxy note in Settings help and `.env.example` now say so, and a test pins the behaviour.
+
 ### Added
 
 - **An optional Bluetooth route behind the panel's one doorway** (part of #73): off by default (`ble_enabled`) and
