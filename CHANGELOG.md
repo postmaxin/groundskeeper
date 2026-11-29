@@ -7,6 +7,9 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ### Added
 
+- **End one person's sessions** (part of #10): Settings → Access lists who is signed in, grouped by person, with a
+  button that signs that person out and leaves everyone else in. Someone removed from the allowed group at the
+  identity provider keeps their session for up to 30 days unless you do this; the docs now say so.
 - **An optional Bluetooth route behind the panel's one doorway** (part of #73): off by default (`ble_enabled`) and
   with no Bluetooth driver yet, so nothing changes for anyone. It is only a second path for run commands and reads
   when the cloud is down; map writes, `cmd_vel` and the camera keep-awake never use it. See ADR 0012.

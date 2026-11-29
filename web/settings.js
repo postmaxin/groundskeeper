@@ -152,7 +152,8 @@ async function settingsData() {
     getJSON("/api/imagery/sources").catch(() => null), getJSON("/api/imagery").catch(() => null),
     getJSON("/api/about").catch(() => null), getJSON("/api/conditions").catch(() => null),
     getJSON("/api/setup/status").catch(() => null),
-    Promise.all([getJSON("/api/auth/status"), getJSON("/api/auth/tokens")]).then(([a, t]) => ({ ...a, tokens: t.tokens })).catch(() => null)]);
+    Promise.all([getJSON("/api/auth/status"), getJSON("/api/auth/tokens"), getJSON("/api/auth/people").catch(() => null)])
+      .then(([a, t, pe]) => ({ ...a, tokens: t.tokens, people: pe ? pe.people : [], session_days: pe ? pe.session_days : 30 })).catch(() => null)]);
   return { st, s, cams, imgs, imv, about, conds, setup, access };
 }
 
@@ -1097,6 +1098,13 @@ function secAccess(d) {
     try { await authPost(all ? "/api/auth/signout_all" : "/api/auth/logout"); } catch (e) { toast(e.message); return; }
     location.href = "/login.html?signed_out=1";
   };
+  const endPerson = async (p) => {
+    const who = p.password ? "everyone signed in with the password" : p.name || "this person";
+    if (!confirm(`Sign out ${who}${p.you ? " (that includes you)" : ""}? They can sign in again if they are still allowed.`)) return;
+    try { await authPost("/api/auth/signout_person", { person: p.id }); } catch (e) { toast(e.message); return; }
+    if (p.you) { location.href = "/login.html?signed_out=1"; return; }
+    await renderSettings();
+  };
   const name = h("input", { class: "field slim", placeholder: "What will use it, e.g. Home Assistant", "data-key": "token-name" });
   // The choice lives in setUI, not only in the checkbox: a redraw (a background fetch) rebuilds the checkbox, and
   // a lost tick would mint a full token where a metrics-only one was asked for.
@@ -1126,6 +1134,13 @@ function secAccess(d) {
         h("div", { class: "row gap wrap" }, sbtn("Sign out", () => signOut(false)), sbtn("Sign out everywhere", () => signOut(true)))),
       a.password === false ? null
         : sfoot("Forgot the password? Run ", mono("python -m app.auth reset"), " in the container and restart it; its log shows a new setup code.")),
+    scard("Who is signed in",
+      snote(`Sessions last ${a.session_days || 30} days and are not renewed. Someone you take out of the allowed group at the provider `,
+            `keeps the sessions they already have until they run out; sign them out here to end that now.`),
+      ...(a.people || []).map((p) => srow(`${p.password ? "Password" : p.name || "Unnamed account"}${p.you ? " (you)" : ""}`,
+        `${p.sessions} session${p.sessions === 1 ? "" : "s"} · since ${when(p.since)} · last seen ${when(p.seen)} · latest runs out ${when(p.expires)}`,
+        sbtn("Sign out", () => endPerson(p)))),
+      (a.people || []).length ? null : sfoot("No sessions to show.")),
     scard("API tokens",
       snote(h("span", null, "For programs that call the panel's API, such as a Home Assistant integration or a script: header ",
             mono("Authorization: Bearer <token>"), ". A token can read, and can ask for robot commands while control is on, under the strictest checks: anything unknown blocks a start or resume, and it cannot override. ",

@@ -200,6 +200,48 @@ class Auth:
     def end_all_sessions(self) -> None:
         self.store.set_setting("auth_sessions", {})
 
+    @staticmethod
+    def person_id(session: dict) -> str:
+        """A non-secret handle for whose session this is: a hash of the provider's `sub`, or "password" for the
+        password's sessions (they have no name). It is not derived from the session token."""
+        sub = session.get("sub")
+        return _sha("sub:" + sub)[:16] if sub else "password"
+
+    def people(self, current: str | None = None) -> list[dict]:
+        """Live sessions grouped by person, for Settings. Never the tokens or their hashes: a person's id, name,
+        how many sessions, when they first signed in and were last seen, and when the last of them runs out.
+        `current` is the caller's own session token, to mark which person they are."""
+        now = time.time()
+        mine = _sha(current) if isinstance(current, str) else None
+        out: dict[str, dict] = {}
+        for key, s in self._sessions().items():
+            if now - s.get("created", 0) >= SESSION_DAYS * 86400:
+                continue
+            pid = self.person_id(s)
+            p = out.setdefault(pid, {"id": pid, "name": "", "password": pid == "password", "sessions": 0,
+                                     "since": s.get("created", 0), "seen": 0, "expires": 0, "you": False,
+                                     "_named": 0})
+            p["sessions"] += 1
+            p["since"] = min(p["since"], s.get("created", 0))
+            p["seen"] = max(p["seen"], s.get("seen", 0))
+            p["expires"] = max(p["expires"], s.get("created", 0) + SESSION_DAYS * 86400)
+            p["you"] = p["you"] or key == mine
+            if s.get("user") and s.get("created", 0) >= p["_named"]:       # the newest name the account gave
+                p["name"], p["_named"] = s["user"], s.get("created", 0)
+        for p in out.values():
+            del p["_named"]
+        return sorted(out.values(), key=lambda p: -p["seen"])
+
+    def end_person_sessions(self, person: str) -> int:
+        """End every session of one person (see `person_id`); others are left alone. Returns how many ended."""
+        sessions = self._sessions()
+        gone = [k for k, s in sessions.items() if self.person_id(s) == person]
+        for k in gone:
+            del sessions[k]
+        if gone:
+            self.store.set_setting("auth_sessions", sessions)
+        return len(gone)
+
     # -- API tokens --------------------------------------------------------------------------------------------------
     # Full tokens live in `api_tokens`, exactly as before scopes. Metrics-only tokens live in `api_tokens_metrics`, a
     # setting that code from before scopes never reads: if someone rolls back to an older image, a metrics token

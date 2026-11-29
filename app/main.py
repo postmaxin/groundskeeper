@@ -375,6 +375,29 @@ async def auth_signout_all(request: Request):
     return resp
 
 
+@app.get("/api/auth/people")
+async def auth_people(request: Request):
+    """Who has a live session, grouped by person: no session tokens, hashes or provider ids, only a person's id."""
+    _person(request)
+    return {"people": _auth(request).people(request.cookies.get(auth_mod.COOKIE)),
+            "session_days": auth_mod.SESSION_DAYS}
+
+
+@app.post("/api/auth/signout_person")
+async def auth_signout_person(request: Request, body: dict = Body(...)):
+    """End one person's sessions (someone removed from the allowed group, a lost phone); everyone else stays in."""
+    _person(request)
+    a = _auth(request)
+    person = body.get("person")
+    if not isinstance(person, str) or not (n := a.end_person_sessions(person)):
+        raise HTTPException(404, "no such person has a session")
+    a.store.event("auth", f"{n} session(s) of one person were signed out")
+    resp = JSONResponse({"ok": True, "ended": n, "people": a.people(request.cookies.get(auth_mod.COOKIE))})
+    if not a.session_ok(request.cookies.get(auth_mod.COOKIE)):             # the caller ended their own
+        resp.delete_cookie(auth_mod.COOKIE, path="/")
+    return resp
+
+
 @app.get("/api/auth/tokens")
 async def auth_tokens(request: Request):
     return {"tokens": _auth(request).tokens()}
