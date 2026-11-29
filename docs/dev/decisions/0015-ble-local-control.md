@@ -58,8 +58,8 @@ drive, joystick or Bluetooth mapping-drive flows. Nothing from those flows is ca
 
 ### How it honours 0004
 0004 is now Superseded by 0014 (a write may also come from a static read of the official app, proved, read back and
-undone). This ADR decides nothing different: it keeps to the stricter capture rule below, and a static read could
-satisfy it under 0014.
+undone). 0014 does not replace this ADR's BLE-specific capture prerequisites (framing captures before code, and
+separate captures for the BLE write encodings): they stay as written below.
 Writes come only from captures read back as before. The app encodes five topics as protobuf over BLE, where the
 cloud path sends JSON. Four are persistent map writes (`save_clean_area`, `save_pathway`, `save_deadend`,
 `save_sidewalk`): their BLE encodings are different writes, and each needs its own capture, its own entry in
