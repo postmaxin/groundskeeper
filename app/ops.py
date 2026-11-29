@@ -193,7 +193,8 @@ class Ops:
         """From the cloud worker thread: the signed-in account has no robot with serial `sn`. Decided and done on the
         event loop, where the map writer's lock lives: a write that holds it keeps the serial (False, the cloud asks
         again later), and none can start before the serial is gone, so no write publishes to snowbot/None/... (#94).
-        Also False when the worker was stopped meanwhile (a new sign-in owns the check now). False too when there is no loop to ask or it does not answer: fail closed."""
+        Also False when the worker was stopped meanwhile (a new sign-in owns the check now). False too when there is
+        no loop to ask or it does not answer: fail closed."""
         loop = self._loop
         if loop is None:
             return False
