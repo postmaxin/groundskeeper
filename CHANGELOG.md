@@ -29,6 +29,10 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ### Added
 
+- **End one person's sessions** (part of #10): Settings → Access lists who is signed in, grouped by person, with a
+  button that signs that person out and leaves everyone else in. Someone removed from the allowed group at the
+  identity provider keeps their session for up to 30 days unless you do this; the docs now say so.
+
 - **Events note who opened the robot video** (#31): *robot video: front camera opened by …*, at most once per person
   per camera per 10 minutes. It names the account when you sign in with OIDC; with the password it says someone
   signed in with the password. No token, key, address or serial is in it.

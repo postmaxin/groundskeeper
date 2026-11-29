@@ -280,7 +280,7 @@ class OIDC:
         return url, self._seal(flow)
 
     async def finish(self, query: dict, cookie) -> dict:
-        """Check what the provider sent back. Returns {"user", "sub", "next"} for someone who may sign in.
+        """Check what the provider sent back. Returns {"user", "sub", "subject", "next"} for someone who may sign in.
         Nothing is believed, not even an error, until the flow cookie and `state` show it is this browser's sign-in."""
         flow = self._open(cookie)
         if flow is None:
@@ -315,7 +315,8 @@ class OIDC:
         user = "".join(ch for ch in user if ch.isprintable())[:60]
         if not self._allowed(info):
             raise NotAllowed(user, str(claims["sub"])[:120])
-        return {"user": user, "sub": str(claims["sub"])[:120], "next": flow["next"]}
+        # `subject` is the whole thing, for telling accounts apart (a session's person id); `sub` is the short form to show.
+        return {"user": user, "sub": str(claims["sub"])[:120], "subject": str(claims["sub"]), "next": flow["next"]}
 
     async def _exchange(self, code: str, verifier: str) -> dict:
         s, c = self.settings, await self.config()
