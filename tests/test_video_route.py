@@ -227,3 +227,65 @@ def test_errors_never_carry_the_address_or_the_session(t, caplog):
         for secret in (BASE, "robot-service", JWT, "jwt.refreshed.session", SN):
             assert secret not in r.text, secret
             assert secret not in caplog.text, secret
+
+
+def _opened(t):
+    return [r["detail"] for r in t.store.events() if r["kind"] == "robot_video_opened"]
+
+
+@pytest.fixture(autouse=True)
+def _fresh_opened_memory():
+    main._video_opened.clear()
+    yield
+    main._video_opened.clear()
+
+
+def test_opening_a_camera_is_an_event_naming_the_camera_and_the_person(t):
+    switch(t)
+    assert ask(t, "front").status_code == 200
+    assert _opened(t) == ["robot video: front camera opened by someone signed in with the password"]
+
+
+def test_the_opened_event_is_once_per_person_per_camera_per_ten_minutes(t, monkeypatch):
+    switch(t)
+    clock = [1000.0]
+    monkeypatch.setattr(main.time, "monotonic", lambda: clock[0])
+    for _ in range(3):
+        assert ask(t, "front").status_code == 200
+    assert len(_opened(t)) == 1
+    assert ask(t, "left").status_code == 200                 # another camera is its own event
+    assert len(_opened(t)) == 2
+    clock[0] += main._VIDEO_OPENED_EVERY_S + 1
+    assert ask(t, "front").status_code == 200
+    assert len(_opened(t)) == 3
+
+
+def test_two_accounts_each_get_their_own_event(t):
+    switch(t)
+    for sub, name in (("sub-a", "Ann"), ("sub-b", "Bo")):
+        tok = t.auth.new_session("test", user=name, sub=sub)
+        c = TestClient(main.app, base_url="http://panel.test")
+        c.cookies.set(auth.COOKIE, tok)
+        assert ask(t, "front", client=c).status_code == 200
+        assert ask(t, "front", client=c).status_code == 200
+    assert sorted(_opened(t)) == ["robot video: front camera opened by Ann", "robot video: front camera opened by Bo"]
+
+
+def test_a_refused_or_failed_request_records_no_opened_event(t):
+    assert ask(t).status_code == 403                         # setting off
+    switch(t)
+    assert ask(t, "up").status_code == 400
+    main.app.state.ops.cloud.sdk.token = None
+    assert ask(t).status_code == 409
+    assert _opened(t) == []
+
+
+def test_the_opened_event_holds_no_secret(t):
+    switch(t)
+    r = ask(t, "right")
+    assert r.status_code == 200
+    got = r.json()
+    detail = " ".join(_opened(t))
+    assert "right camera" in detail
+    for secret in (TOKEN, KEY, SALT, APP_ID, JWT, BASE, SN, got["channel"], str(got["uid"]), "robot-service"):
+        assert secret not in detail, secret

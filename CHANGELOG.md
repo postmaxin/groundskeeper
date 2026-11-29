@@ -18,6 +18,9 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ### Added
 
+- **Events note who opened the robot video** (#31): *robot video: front camera opened by …*, at most once per person
+  per camera per 10 minutes. It names the account when you sign in with OIDC; with the password it says someone
+  signed in with the password. No token, key, address or serial is in it.
 - **An optional Bluetooth route behind the panel's one doorway** (part of #73): off by default (`ble_enabled`) and
   with no Bluetooth driver yet, so nothing changes for anyone. It is only a second path for run commands and reads
   when the cloud is down; map writes, `cmd_vel` and the camera keep-awake never use it. See ADR 0012.

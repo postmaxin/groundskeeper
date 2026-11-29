@@ -89,6 +89,9 @@ are pink, edge passes violet.
     closing the tile (or the tab) stops it (a beat already on its way can still arrive just after Close).
   - One press of **Open** keeps the robot awake for at most **15 minutes**. Then, or if the robot goes offline, the
     tile stops and says "Stopped. Open to watch again." Picking a camera or **Try again** counts as a press too.
+  - The Events list notes who opened a camera (*robot video: front camera opened by …*), at most once per person per
+    camera per 10 minutes. With the password the panel can't tell people apart, so it says "someone signed in with the
+    password"; with OIDC it names the account. It never holds the stream's token, key or address.
   - The Events list notes when the keep-awake starts and stops, not each beat. The Yarbo app switches the cameras off
     when it goes to the background, so opening the app and then leaving it stops the panel's video until you
     **Close** and **Open** the tile again.
