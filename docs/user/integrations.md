@@ -22,7 +22,9 @@ All optional. Each is set in Settings and has a Test button.
   To change the address, paste the token again with it: the saved token only goes to the address it was saved for.
 - **Notifications** ([Notifications](#settings/alerts)): an HA notify service, picked from the ones your Home
   Assistant has (the companion app's phones first), and/or a webhook. Alerts: robot
-  error, stuck, head changed, cloud needs sign-in, maintenance due, schedule confirmations.
+  error, stuck, charging failed, head changed, cloud needs sign-in, maintenance due, schedule confirmations.
+  **Charging failed** is sent once each time the robot reports it (Yarbo asks you to put the robot at the centre of
+  the dock); a no-charging period or charging delayed by a hot battery is an event only.
 - **Prometheus** ([Access](#settings/access)): switch **Metrics** on and make a [metrics-only token](#settings/access),
   then point Prometheus at `GET /api/metrics`. It is built from what the panel already holds, so a scrape asks the
   robot, Home Assistant and Frigate for nothing, and it is safe to scrape often. It has no position (no latitude,

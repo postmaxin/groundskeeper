@@ -27,14 +27,17 @@ Each one is checked, in order:
 1. It is one of those commands.
 2. Control is on.
 3. The robot is online (data under 2 minutes old) and the panel can reach it through the Yarbo cloud.
-4. For a start, also: the plan exists, no active error, enough battery, not already running, the yard is clear on
-   the cameras, the phone app is not driving it, the lawn is dry, and someone is home. A start part-way through the
-   plan (**Start at** in the start confirmation) faces the same checks, plus one: the start point is a whole number
-   from 0 to 99, or the start is refused.
+4. For a start, also: the plan exists, no active error, enough battery, not already running, no firmware update in
+   progress, the yard is clear on the cameras, the phone app is not driving it, the lawn is dry, and someone is home.
+   A start part-way through the plan (**Start at** in the start confirmation) faces the same checks, plus one: the
+   start point is a whole number from 0 to 99, or the start is refused.
 5. For a start or a resume: no map, settings or Wi-Fi change is being written to the robot (a Wi-Fi join can take
    a minute). Pause, stop and return to dock never wait.
 
 Hard checks can never be overridden. A wet lawn is a soft check you can override by hand; the scheduler cannot.
+**No firmware update in progress** is soft too: it fails while the robot has reported update progress between 0 and
+100 % in the last 10 minutes (an update can restart the robot mid-run). The scheduler and an assistant cannot
+override it.
 With the snow blower attached the lawn is not checked at all, for anyone: the list shows **Lawn dry** as "not for
 the snow blower". That holds only while the robot has named the snow blower as its head within the last 2 minutes
 (see Guards during a run). Every other check applies to every head.

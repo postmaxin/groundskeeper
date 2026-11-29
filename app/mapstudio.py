@@ -21,17 +21,23 @@ def limit(kind: str) -> int:
     return AREA_MAX_POINTS if kind == "areas" else MAX_POINTS
 POLYGONS = geo.POLYGON_KINDS
 LINES = geo.LINE_KINDS
-# The app's obstacle avoidance modes: an area's avoidance_level and a no-vision zone's by_pass_level (app, 2026-10-10:
-# "the same settings as areas"). Only Moderate bypass is matched so far; the rest are added here as they are.
+# The app's obstacle avoidance modes for an area's avoidance_level. Only Moderate bypass is matched so far (captured);
+# the rest are added here as they are.
 AVOIDANCE_OPTIONS = [[1, "Moderate bypass"]]
+# A no-vision zone's by_pass_level numbers the same modes differently: the app's own option list ([static read]
+# app 3.19.10, docs/dev/map-writes.md). 0 is a new zone's default, before a mode is picked. Labels only: the panel
+# never changes it.
+NOVIS_BYPASS_OPTIONS = [[0, "not set"], [1, "Gentle contact"], [2, "Moderate bypass"], [3, "Sensitive bypass"]]
 KIND_LABELS = {"areas": "Area", "nogozones": "No-go zone", "novisionzones": "No-vision zone", "elec_fence": "Fence",
                "pathways": "Pathway", "sidewalks": "Sidewalk", "deadends": "Dead end"}
 ADDABLE = ("areas", "nogozones", "novisionzones", "pathways", "deadends")
-# Used only when the map has no feature of that kind to copy the structure from.
+# Used only when the map has no feature of that kind to copy the structure from. An area's push_snow_dir (the plowing
+# direction, radians) and slope_degrees (a slope direction the user draws, 0-360) are 9999, "not set", as the app
+# makes a new area ([static read] app 3.19.10, docs/dev/map-writes.md); 0.0 would be a real direction.
 NEW_FEATURE = {
     "areas": {"algorithm_type": 0, "area": 0.0, "first_finish": False, "humps": {"hump_level": [], "hump_pts": []},
-              "labels": [], "leaf_piles": [], "mapping_module_type": 0, "mult_grid": 0, "push_snow_dir": 0.0,
-              "slope_degrees": 9999, "snowPiles": [], "trimming_edges": []},
+              "labels": [], "leaf_piles": [], "mapping_module_type": 0, "mult_grid": 0, "push_snow_dir": 9999.0,
+              "slope_degrees": 9999.0, "snowPiles": [], "trimming_edges": []},
     "nogozones": {"area_id": -1, "enable": True, "trimming_edges": [], "type": 0},
     "novisionzones": {"area_id": -1, "by_pass_level": 0, "enable": True},
     "pathways": {"connectd_points": [], "connectids": [], "first_finish": False, "head_type": 0,
@@ -60,8 +66,8 @@ def _new_feature(m: dict, kind: str) -> dict:
     if not template:
         return copy.deepcopy(NEW_FEATURE[kind])
     f = {**copy.deepcopy(NEW_FEATURE[kind]), **{k: _blank_like(v) for k, v in template.items() if k not in SKIP_TEMPLATE}}
-    if kind == "areas":
-        f["slope_degrees"] = 9999   # "not set"; the robot measures it
+    if kind == "areas":                       # directions belong to the area they were drawn for: never copied
+        f.update(push_snow_dir=9999.0, slope_degrees=9999.0)
     if kind in ("nogozones", "novisionzones"):
         f.update(area_id=-1, enable=True)
     return f
@@ -199,13 +205,16 @@ def summary(raw: dict, gps_ref, cfd: dict | None = None) -> list[dict]:
             row["start_id"], row["end_id"] = f.get("start_id"), f.get("end_id")
         if kind == "novisionzones":
             level = f.get("by_pass_level")
-            row["bypass"] = next((name for v, name in AVOIDANCE_OPTIONS if v == level), None) or \
+            row["bypass"] = next((name for v, name in NOVIS_BYPASS_OPTIONS if v == level), None) or \
                 (f"{level} (not matched yet)" if level is not None else None)
         if kind == "areas":
             c = cfd_areas.get(str(f.get("id"))) or {}
             row["low_cfd"] = {k: c.get(k) for k in ("area_max_low_cfd_dis", "path_max_low_cfd_dis") if k in c}
             slope = f.get("slope_degrees")
-            row["slope_deg"] = slope if isinstance(slope, (int, float)) and 0 <= slope < 90 else None  # 9999 = not set
+            # a direction the user drew in the app, degrees 0-360; 9999 = not set ([static read] app 3.19.10)
+            # (some robots hold uninitialised doubles such as 2.7e-312 there: not a direction either)
+            real = isinstance(slope, (int, float)) and (slope == 0 or 1e-6 <= slope < 360)
+            row["slope_deg"] = slope if real else None
             row["robot_area_m2"] = round(c["area"], 1) if isinstance(c.get("area"), (int, float)) else None
         out.append(row)
     return out

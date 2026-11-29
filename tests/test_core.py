@@ -107,6 +107,8 @@ def test_extract_tolerates_a_missing_or_odd_system_info():
 def test_labels():
     assert telemetry.head_label(5) == "Mower Pro"
     assert telemetry.head_label(1) == "Snow Blower"
+    assert [telemetry.head_label(t) for t in (10, 11, 99)] == ["Lawn Mini", "Plower", "Trimmer"]   # app 3.19.10
+    assert telemetry.head_label(42) == "type 42"
     assert telemetry.rtk_label(4) == "RTK fixed"
     assert telemetry.rtk_label(None) == "unknown"
 

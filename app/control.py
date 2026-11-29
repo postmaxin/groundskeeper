@@ -217,6 +217,10 @@ def check(cmd: str, args: dict, ctx: dict, cfg: dict, actor: str) -> list[dict]:
     add("Battery", batt is not None and batt >= cfg["min_battery_pct"],
         f"{batt}% (minimum {cfg['min_battery_pct']}%)" if batt is not None else "unknown")
     add("Not already running", not ctx["running"], "a run is in progress" if ctx["running"] else "idle")
+    # #232: an update can restart the robot mid-run. Soft (a person may override; the scheduler, an assistant and a
+    # token may not), and it only ever holds a start back: anything but None from the context counts as an update.
+    fu = ctx.get("firmware_update")
+    add("No firmware update in progress", fu is None, _update_detail(fu), hard=False)
     # A start from an assistant or an API token (STRICT_ACTORS) is held to the strictest reading: what is unknown counts
     # as a fail, and the lawn and presence checks are hard whenever they are switched on. A person at the panel can see
     # the unknowns.
@@ -254,6 +258,17 @@ def check(cmd: str, args: dict, ctx: dict, cfg: dict, actor: str) -> list[dict]:
     else:
         add("Someone home (Alarmo)", pres, "yes" if pres else "Alarmo armed away", hard=actor == "scheduler")
     return out
+
+
+def _update_detail(fu) -> str:
+    """The No firmware update in progress check's detail, from the context's {version, progress} (or None)."""
+    if fu is None:
+        return "none reported"
+    if not isinstance(fu, dict):
+        return "an update is reported"
+    p = fu.get("progress")
+    pct = f": {p:g}%" if isinstance(p, (int, float)) and not isinstance(p, bool) else ""
+    return f"update to {fu.get('version') or 'a new version'}{pct}"
 
 
 def plan_id_of(args: dict) -> int | None:

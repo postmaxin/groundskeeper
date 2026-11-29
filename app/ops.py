@@ -37,6 +37,7 @@ GUARD_CARRY_S = 300       # after a restart, a detection seen this recently in t
 GUARD_SAVE_S = 30         # an active detection is written to the database at most this often
 RESUME_MAX_S = 3600       # a guard pause older than this is left for a person to resume
 STUCK_CLEAR_M = 3.0       # a stuck alert clears once the robot is this far from where it got stuck
+_UNSEEN = object()        # no charging_status seen yet by this process
 # Activities where there is nothing for a guard to pause (or send home): the robot is already stopped or heading in.
 NOT_PAUSABLE = {"paused", "charging_break", "returning", "docking", "docked", "idle"}
 NOT_DOCKABLE = {"charging_break", "returning", "docking", "docked"}
@@ -115,6 +116,7 @@ class Ops:
         self._rtk_wait = False                # told that the robot is standing still waiting for an RTK fix
         self._codes: dict = {}                # last plan / recharge error code reported, so each alerts once
         self._pause_code = None               # the robot's own pause reason last seen, so each pause alerts once
+        self._charge_code = _UNSEEN           # charging_status last seen, so entering 3, 4 or 5 is said once
 
     # -- plumbing ----------------------------------------------------------------------------------------------
     def _from_cloud(self, topic: str, data, ts: float) -> None:
@@ -324,6 +326,7 @@ class Ops:
             "conditions": (r.conditions or {}).get("state"),
             "presence": await self.presence(),
             "writing": self.map_writer.lock.locked() if getattr(self, "map_writer", None) else None,
+            "firmware_update": r.ota_in_progress(),     # #232: None unless the robot reports one under way
             # ADR 0009: the head and the age of the message that named it, not the merged snapshot's
             "head_type": r.head_type,
             "head_age_s": time.time() - r.head_at if r.head_at else None,    # not rounded: -0.01 is not 0
@@ -785,6 +788,7 @@ class Ops:
                     await self.notifier.send("robot_error", "Yarbo error", f"error code {err}")
                 self._last_error = err
                 await self._check_robot_alerts()
+                await self._check_charging()
                 head = t.get("head_type")
                 if head is not None and self._head is not None and head != self._head:
                     n = (self.store.setting("head_changes", 0) or 0) + 1
@@ -874,6 +878,26 @@ class Ops:
             self._lost_since = None
             await self.notifier.send("lost_contact", "Yarbo is reporting again",
                                      f"after about {gap / 60:.0f} min without data")
+
+    async def _check_charging(self) -> None:
+        """charging_status 3, 4 and 5 (docs/dev/robot-states.md): an Events line when the robot enters one, and a
+        notification for 3, charging failed, since a robot that does not charge is not ready for the next window.
+        Once per episode: the value must leave and come back to be said again. After a restart the current value is
+        learnt, not announced (as for the plan and recharge errors). No data says nothing, so it is not a change."""
+        code = telemetry.whole_number(self.rec.t.get("charging"))
+        if code is None:
+            return
+        prev = self._charge_code
+        self._charge_code = code
+        known = telemetry.charging_status(code)
+        if prev is _UNSEEN or code == prev or not known:
+            return
+        label, meaning = known
+        if code == 3:
+            url = f"{self.cfg.panel_url}/#live" if self.cfg.panel_url else None
+            await self.notifier.send("charging", f"Yarbo: {label}", meaning, url=url)   # the notifier logs the event
+        else:
+            self.store.event("charging", f"{label}: {meaning}")
 
     def maintenance(self) -> dict:
         counters = maintenance.counters_from(self.store, self.store.setting("head_changes", 0) or 0)

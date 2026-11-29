@@ -193,7 +193,11 @@ function miniMapCard() {
     h("div", { class: "row gap", style: "justify-content:space-between" },
       h("p", { class: "label", style: "margin:0" }, "Map"),
       h("button", { type: "button", class: "linkbtn small", onclick: () => setLiveMode("map") }, "Map layout")),
-    miniSlot());
+    miniSlot(),
+    // The imagery's credit, which its terms ask for: the big map's credit line stays in the big slot (#203).
+    h("p", { id: "minicredit", class: "muted tiny minicredit" }));
+  // Set on every draw: the card is kept while the map layout is on, and the imagery can change meanwhile.
+  $(".minicredit", ops.miniCard).textContent = state.imgCredit || "";
   return ops.miniCard;
 }
 
@@ -526,7 +530,10 @@ function controlCard(s) {
   // Only when those checks, as last asked (they are cached for 30 s), already show a refusal: a pass from before the
   // route dropped would leave Start off with nothing saying why.
   const shownChecks = plan ? ready.cache.get(String(plan.id))?.r : null;
-  const checksShown = (!known || !running) && plans.length && shownChecks && !shownChecks.would_send;
+  // The route is said by those checks only when they show it failing: a refusal for the battery alone says nothing
+  // about a route that dropped since (#203).
+  const checksShown = (!known || !running) && plans.length && shownChecks && !shownChecks.would_send
+    && (shownChecks.checks || []).some((x) => x.name === "Route to the robot" && x.ok === false);
   const why = !on ? ["Control is switched off. ", h("a", { href: "#settings/safety" }, "Switch it on in Settings"), "."]
             : !routeOk(o) && !checksShown ? noRouteWhy(o) : null;
   const no = (ok, text) => (known && !ok ? text : null);
@@ -605,9 +612,10 @@ function stateKnown(s) {
    in the camera layout). It lives outside Live, so the redraw on every status event leaves it alone; Esc, Cancel or a
    tap outside closes it. Its head says whether the command would go; Send is offered only when it would (soft
    checks: once the override is ticked), so a refused start is never a button that seems to do nothing. */
-// A run that ended one of these ways says nothing about where to pick the plan up: it finished, or the panel stopped
-// watching before the robot did.
-const NO_LEFT_OFF = new Set(["plan finished", "recorder restarted", "paused, not resumed"]);
+// Runs whose progress says nothing about where the next start should be: finished, cut by a restart, never resumed,
+// or ended by a change of robot or head (the next run is another robot's, or another head's, #203).
+const NO_LEFT_OFF = new Set(["plan finished", "recorder restarted", "paused, not resumed", "robot changed",
+                             "head changed"]);
 
 // How far the newest run got, when it was this plan and ended before the plan finished: {pct, ended}, else null. pct
 // is the robot's last progress reading (area done of the plan's area, asked once a minute), rounded down so a start
@@ -628,7 +636,9 @@ function leftOffAt(run, planId, log) {
 
 async function lastRunLeftOff(planId) {
   try {
-    const [runs, log] = await Promise.all([getJSON("/api/runs?limit=1"), getJSON("/api/control/log?limit=50")]);
+    // Only the start commands: a page of the whole log could leave out the run's own start after a long run (#203).
+    const [runs, log] = await Promise.all([getJSON("/api/runs?limit=1"),
+                                           getJSON("/api/control/log?cmd=start_plan&limit=20")]);
     return leftOffAt((runs.runs || [])[0], planId, log.log);
   } catch { return null; }    // no hint; the box is left empty
 }

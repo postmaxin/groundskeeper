@@ -16,6 +16,14 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ### Added
 
+- **Charging problems the robot reports** (#231): *Charging failed* and *Charging delayed* (battery overheating),
+  from the official app's own messages, show in the top bar, on Live's status card and in Health → Power; a scheduled
+  *No-charging period* shows as plain text on the status card and in Health. Each is an event when the robot enters
+  it, and Charging failed sends a notification, once until the robot reports something else. Nothing new is sent to
+  the robot.
+- **Health names the cloud broker** (part of #233): Robot → Health → Link has a **Cloud broker** row, *new broker*
+  or *legacy broker*, so a move by Yarbo from one to the other can be spotted. The panel still uses the broker
+  Yarbo's SDK picks and switches nothing itself.
 - **Events note who opened the robot video** (#211): *robot video: front camera opened by …*, at most once per
   person per camera per 10 minutes. It names the account when you sign in with OIDC; with the password it says someone
   signed in with the password. No token, key, address or serial is in it.
@@ -28,6 +36,12 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
   Yarbo's SDK sends it and faces every start check plus one of its own (a whole number from 0 to 99). Scheduled starts
   and the AI assistant's command tool still start at the beginning; a program with an API token can ask for a start
   point through `POST /api/control/send` (`args.start_percent`), under the same strict checks as any start it asks for.
+- **A firmware update the robot reports** (#232): Robot → Health shows its version, progress and state, Live's status
+  card says *Firmware update to … : 42%* while it runs, and Events note when a version is first reported, when its
+  progress first appears and when it reaches 100 %. A new soft start check, **No firmware update in progress**, holds
+  starts while the robot reported progress between 0 and 100 % in the last 10 minutes; a person can override it, the
+  scheduler and an assistant cannot. The panel only listens (from a static read of the official app): it sends
+  nothing about updates.
 
 - **An optional Bluetooth route behind the panel's one doorway** (part of #73): off by default (`ble_enabled`) and
   with no Bluetooth driver yet, so nothing changes for anyone. It is only a second path for run commands and reads
@@ -60,6 +74,29 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ### Fixed
 
+- **Robot codes read as the official Yarbo app names them** (from a read of app 3.19.10's code; nothing new is sent
+  to the robot). Plan error −44 is a collision ("Collision: obstacle in front"), not "WP017 Exceeded boundary": the
+  app has no WP017. About 40 more plan and return-to-charge errors now have a name instead of "error −N" (tow mode,
+  pathways, the docking station, the trimmer, WP022–WP032), and so do pauses 8, 11, 12 and 14–17. Pause 6 reads
+  "track slippage" instead of "stuck", in the panel and in the Home Assistant attribute. Runs and Live name the Lawn
+  Mini, Plower and Trimmer heads. A no-vision zone's obstacle bypass shows the app's names: 1 is Gentle contact (it
+  read Moderate bypass), 2 Moderate, 3 Sensitive, 0 not set.
+- **Six findings from a review of a fork's sync** (#203):
+  - The start confirmation no longer offers where the last run got to when that run ended because the robot or its
+    head changed: the progress was another robot's, or another head's.
+  - That offer finds the last run's own start among the start commands only (`/api/control/log?cmd=`), so a long
+    run's other commands can no longer push it out of the page and offer a point for a run that began part-way.
+  - When the route to the robot drops, the control card says so even if the start checks on screen were refused for
+    another reason (the battery, say).
+  - On screens 701–900 px wide the toast shows above the pinned run controls, so Pause, Stop and Dock answers can be
+    read during a run.
+  - The camera layout's small map shows the imagery's credit and MapLibre's attribution, which some sources' terms
+    require.
+  - Tests pin that `override` on `/api/control/send` must be a JSON true or false, and that nothing else is sent.
+- **A new area drawn in Map Studio no longer takes another area's plowing direction.** It copied the first area's
+  `push_snow_dir` (or, on a map with no area, wrote 0.0, a real direction); it is now 9999, "not set", for both
+  `push_snow_dir` and `slope_degrees`, as the official app makes a new area (a static read of app 3.19.10). The
+  slope value shows as the direction it is (0–360°, drawn in the Yarbo app), not as a slope angle.
 - **OIDC sign-in copes with a straight swap of a provider's `kid`-less signing key** (#209). When the ID token's
   signature fails and it names no key, the panel now re-reads the provider's keys once (at most every 30 seconds)
   and tries again, instead of refusing everyone until the hourly refresh. A provider that publishes the old and new
@@ -103,9 +140,24 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
   latitude was not a finite number was kept, and a non-finite tilt, speed or heading went out as a bare `NaN` or
   `Infinity`, which is not JSON: the browser dropped that whole `pose` event of `/api/stream`. Such a sample is now no
   position, the other values go out as null, and the `status` event is cleaned the same way.
+- **Developer docs corrected from a static read of the official app (3.19.10).** A patrol line's own `head_type` is
+  4, not 8 (8 is how the app's compiled code stores 4), and a no-vision zone's `by_pass_level` 1 is Gentle contact,
+  2 Moderate and 3 Sensitive bypass (`docs/dev/map-writes.md`). Added there: what `snowPiles`, `leaf_piles`,
+  `trimming_edges`, `push_snow_dir` and `slope_degrees` mean, the overlap tiers, `turn_type`, speed levels,
+  `sensor_switch` bits, the blade-height tables and that a pathway's `start_id` 0 means not connected. In
+  `docs/dev/robot-states.md`: what the app shows for an error and in what order, the `clear_plan_state` it sends when a
+  dialog is confirmed, `charging_status` 3–5, the 609/613 texts, `machine_controller`, and that "L2" is not
+  `heading_multi`. In `docs/dev/protocol.md`: how the app picks its broker against what the panel does, its
+  subscription, zlib from firmware 3.9.0, reply waits, the saved-network Wi-Fi rejoin, `wireless_charging_cmd`
+  values, restart and shutdown, and Yarbo's own 28-topic read-only set. The panel's behaviour is unchanged.
 
 ### Documented
 
+- **Developer docs: static-read leads for #131 and #51 (app 3.19.7).** `docs/dev/map-writes.md` now lists what the
+  snow blower area settings page sends in `save_area_params` (fields, ranges, units, the missing
+  `rotate_push_pod_place`) and where the app sets the dead-reckoning limits, with `save_low_cfd_config`. It warns that
+  the page's two sliders send live motor commands the panel must not send, and that a partial `save_area_params` may
+  merge or replace. Nothing is sent; both issues stay open until a replay on a test object.
 - **Behind a TLS proxy, send `X-Forwarded-Proto: https`** (#205). Without it the password sign-in cookie isn't
   Secure. The reverse-proxy note in Settings help and `.env.example` now say so, and a test pins the behaviour.
 

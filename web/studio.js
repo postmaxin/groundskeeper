@@ -1237,7 +1237,8 @@ function selectedCard() {
       row.area_m2 != null ? stat(row.robot_area_m2 != null && Math.abs(row.robot_area_m2 - row.area_m2) >= 1 ? `${fmtM2(row.area_m2)} (robot ${fmtM2(row.robot_area_m2)})` : fmtM2(row.area_m2),
                                "Area; the robot measures a little inside the drawn edge") : null,
       stat(fmtM(row.length_m), row.area_m2 != null ? "Perimeter" : "Length"),
-      row.slope_deg != null ? stat(`${row.slope_deg}°`, "Slope") : null,
+      row.slope_deg != null
+        ? stat(`slope dir ${Math.round(row.slope_deg)}°`, "Slope direction (0–360°), drawn in the app") : null,
       cfd ? stat("low-cfd", `Low-confidence limits: area ${cfd.area_max_low_cfd_dis ?? "—"} · path ${cfd.path_max_low_cfd_dis ?? "—"}`) : null),
     row.start_id !== undefined ? h("p", { class: "small", style: "margin:8px 0 0" }, h("span", { class: "muted" }, "Joins "), pathJoins(row)) : null,
     canEdit && !studio.pts.size ? h("p", { class: "muted small", style: "margin:8px 0 0" },
@@ -1249,7 +1250,7 @@ function selectedCard() {
     row.kind === "novisionzones" && onRobot("novisionzones", row.id) ? h("p", { class: "muted small", style: "margin:8px 0 0" },
       "On/off, reshaping and renaming are sent in place ",
       tip("The zone keeps its id. Afterwards the panel reads the map back and sends the old zone again if anything does not match. New zones (+ No-vision) and deletes are sent too; a new zone asks first, since the robot ignores its cameras there. Obstacle bypass is changed in the app for now."),
-      row.bypass ? h("span", null, h("br"), h("span", { title: "As for areas' obstacle avoidance mode; changed in the app for now" }, `Obstacle bypass: ${row.bypass}`)) : null) : null,
+      row.bypass ? h("span", null, h("br"), h("span", { title: "The app's obstacle bypass for this zone; changed in the app for now" }, `Obstacle bypass: ${row.bypass}`)) : null) : null,
     row.kind === "novisionzones" && !onRobot("novisionzones", row.id) ? h("p", { class: "small", style: `margin:8px 0 0;color:${AMBER}` },
       "A new no-vision zone stays in the draft: adding one has not been captured yet.") : null,
     DRAFT_ONLY.has(row.kind) ? h("p", { class: "small", style: `margin:8px 0 0;color:${AMBER}` },

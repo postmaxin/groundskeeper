@@ -821,7 +821,11 @@ button.subtab { border: 0; background: none; font: inherit; font-size: 13px; cur
 .camempty { max-width: 340px; padding: 16px; text-align: center; color: var(--text); }
 .camempty a { color: var(--link); }
 .minimap { position: relative; height: 240px; margin-top: 8px; border-radius: 9px; overflow: hidden; border: 1px solid var(--line); }
-.minimap .maplibregl-ctrl-top-left, .minimap .maplibregl-ctrl-bottom-right { display: none; }
+/* The small map keeps only MapLibre's attribution (the credits its tile sources ask for), not the scale or zoom. */
+.minimap .maplibregl-ctrl-top-left,
+.minimap .maplibregl-ctrl-bottom-right > :not(.maplibregl-ctrl-attrib) { display: none; }
+.minicredit { margin: 4px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.minicredit:empty { display: none; }
 .ecard { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
 .btn.huge { width: 100%; min-height: 76px; font-size: 22px; gap: 12px; }
 .btn.danger { background: var(--bad); color: var(--on-accent); border-color: transparent; }
@@ -977,6 +981,8 @@ button.subtab { border: 0; background: none; font: inherit; font-size: 13px; cur
   .ecard.pinned .btn.huge, .ecard.pinned .ehalf .btn { min-height: 52px; font-size: 15px; margin: 0; }
   .ecard.pinned .ehint, .ecard.pinned .armhint { grid-column: 1 / -1; margin: 0 !important; }
   body.ecpinned .shell[data-view="live"] { padding-bottom: 130px; }
+  /* Above the pinned card, so Pause, Stop and Dock answers can be read (a phone lifts it further below, #203). */
+  body.ecpinned:has(.shell[data-view="live"]) .toast { bottom: calc(140px + env(safe-area-inset-bottom)); z-index: 31; }
 }
 
 /* ---- mobile audit ---- */
