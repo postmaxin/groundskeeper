@@ -5,6 +5,7 @@ import asyncio
 import functools
 import json
 import threading
+import time
 
 import pytest
 
@@ -752,6 +753,11 @@ async def test_a_command_without_the_slot_does_not_slip_in_behind_a_queued_waite
 
 # -- a read that waits for the write lock (#97, #99, #100) ---------------------------------------------------------
 
+def _no_open_marks(r):
+    """Nothing is kept for a send that went: no open mark, and no older mark held behind the newest."""
+    return all(not m["open"] and m["prev"] is None for m in r._marks.values())
+
+
 def _bare_recorder(lk=None):
     from app.recorder import Recorder
     r = Recorder.__new__(Recorder)
@@ -956,13 +962,13 @@ def test_a_released_mark_leaves_no_state_and_a_later_failure_falls_back_to_it(mo
     r._sent = {}
     ok = r.mark_sent("get_map")
     ok.release()                                        # it went
-    assert r._marks == {}
+    assert _no_open_marks(r)
     clock[0] += 5
     bad = r.mark_sent("get_map")
     bad()
     assert r._sent["get_map"] == 1000.0                 # the sent one stands
     ok()                                                # a stale undo after release does nothing
-    assert r._sent["get_map"] == 1000.0 and r._marks == {}
+    assert r._sent["get_map"] == 1000.0 and _no_open_marks(r)
 
 
 @arun
@@ -974,11 +980,11 @@ async def test_a_successful_send_through_the_link_releases_its_mark(rig):
     lk.mark_sent = r.mark_sent
     await lk.aread("get_map")
     await lk.acommand("pause", {})
-    assert r._marks == {}
+    assert _no_open_marks(r)
     ad.fail_after = len(ad.writes)
     with pytest.raises(ConnectionError):
         await lk.aread("get_map")
-    assert r._marks == {} and "get_map" in r._sent       # the failed one was taken back to the earlier send's mark
+    assert _no_open_marks(r) and "get_map" in r._sent       # the failed one was taken back to the earlier send's mark
 
 
 @arun
@@ -1056,3 +1062,34 @@ async def test_a_wifi_ask_whose_cooldown_ended_while_queued_is_not_sent(rig, tmp
     await first
     await ask
     assert _topics(ad) == ["get_map"] and r._wifi_waiting is None and r.wifi_survey["asked"] == 0
+
+
+def test_equal_stamps_with_a_release_keep_the_successful_send(monkeypatch):
+    from app import recorder
+    from app.recorder import Recorder
+    monkeypatch.setattr(recorder.time, "time", lambda: 1000.0)
+    r = Recorder.__new__(Recorder)
+    r._sent = {}
+    a = r.mark_sent("get_map")
+    r.mark_sent("get_map").release()                    # B, with A's stamp, went
+    a()
+    assert r._sent["get_map"] == 1000.0                 # B's mark stands
+
+
+@arun
+async def test_a_reply_received_before_the_read_was_armed_but_handled_after_does_not_satisfy_it(rig):
+    lk, cl, ad, *_ = await rig()
+    r = _bare_recorder(lk)
+    first, release = await _hold_the_write_lock(ad, lk)
+    task = asyncio.create_task(r.request("get_map", timeout=2))
+    await asyncio.sleep(0.05)
+    received_at = time.time()                            # received while the read waits, put on the queue...
+    await asyncio.sleep(0.05)
+    release.set()
+    await first
+    await asyncio.sleep(0.05)                            # ...the read is armed...
+    r._resolve_waiters("get_map", {"stale": True}, received_at)     # ...and the queue is handled only now
+    assert not task.done() and len(r._pending["get_map"]) == 1
+    r._resolve_waiters("get_map", {"fresh": True}, time.time())
+    assert (await task) == {"fresh": True}
+    assert r._armed_at == {}

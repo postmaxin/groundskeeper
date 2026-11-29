@@ -335,15 +335,15 @@ class Recorder:
 
     def mark_sent(self, cmd: str) -> Callable[[], None]:
         """The panel is about to send `cmd` (RobotLink calls this before every send): its echo is ours. Returns an undo
-        for a send that fails: it takes back only this call's mark (and the credit of a COUNTED_OWN command), never one
-        made by an overlapping send of the same command, nor one already taken back (marks of a command are a chain: a
-        failed one is cut out and the next one inherits what it had put back). `undo.release()` ends the chain entry of a
-        send that went, so nothing is kept for it."""
+        for a send that fails: it takes back only this call's mark (and the credit of a COUNTED_OWN command). Marks of
+        one command form a chain by identity (never by stamp: a coarse clock repeats them): each stands on the one
+        before it. A failed newest mark puts back what it replaced; a failed older one is cut out, and the mark that
+        stood on it stands on what it did. `undo.release()` ends the claim of a send that went."""
         now = time.time()
         with self.__dict__.setdefault("_own_lock", threading.Lock()):
-            chain = self.__dict__.setdefault("_marks", {}).setdefault(cmd, [])
-            mark = [self._sent.get(cmd), now]        # [what _sent held before this mark, this mark's stamp]
-            chain.append(mark)
+            newest = self.__dict__.setdefault("_marks", {})        # cmd -> its newest mark
+            mark = {"before": self._sent.get(cmd), "prev": newest.get(cmd), "at": now, "open": True}
+            newest[cmd] = mark
             self._sent[cmd] = now
         was = after = None
         if cmd in COUNTED_OWN:
@@ -365,26 +365,27 @@ class Recorder:
                 log.info("own-echo matching: %s", self.own_echo_stats())
             self._own_flush()
 
-        done = []
-
         def undo() -> None:
             with self._own_lock:
-                if done:
+                if not mark["open"]:
                     return                             # already taken back or released: not another send's mark
-                done.append(1)
-                i = next((k for k, m in enumerate(chain) if m is mark), None)  # by identity: equal stamps compare equal
-                if i is not None:
-                    chain.pop(i)
-                    if i < len(chain):
-                        if chain[i][0] == mark[1]:     # a later send's mark stood on this one: it stands on what
-                            chain[i][0] = mark[0]      # this one stood on (not if another send or write came between)
-                    elif self._sent.get(cmd) == now:   # the newest, and nothing has set the time since
-                        if mark[0] is None:
+                mark["open"] = False
+                if newest.get(cmd) is mark:
+                    if self._sent.get(cmd) == mark["at"]:     # nothing has set it since
+                        if mark["before"] is None:
                             self._sent.pop(cmd, None)
                         else:
-                            self._sent[cmd] = mark[0]
-                    if not chain:
-                        self._marks.pop(cmd, None)
+                            self._sent[cmd] = mark["before"]
+                    if mark["prev"] is None:
+                        newest.pop(cmd, None)
+                    else:
+                        newest[cmd] = mark["prev"]
+                else:
+                    nxt = newest.get(cmd)
+                    while nxt is not None and nxt["prev"] is not mark:
+                        nxt = nxt["prev"]
+                    if nxt is not None:                   # it stood on this one: now on what this one stood on
+                        nxt["prev"], nxt["before"] = mark["prev"], mark["before"]
             if was is None:
                 return
             with self._own_lock:
@@ -399,14 +400,12 @@ class Recorder:
                     st["hist"].clear()        # nothing has judged since: the trust the reset threw away comes back
                     st["hist"].extend(was[1])
                     st["trusted"] = was[2]
+
         def release() -> None:
-            """The send went (or may have): its mark stands, and later marks stand on it."""
+            """The send went (or may have): its mark stands. Nothing older matters to it any more."""
             with self._own_lock:
-                if not done:
-                    done.append(1)
-                    chain[:] = [m for m in chain if m is not mark]
-                    if not chain:
-                        self._marks.pop(cmd, None)
+                if mark["open"]:
+                    mark["open"], mark["prev"] = False, None
         undo.release = release
         return undo
 
@@ -493,6 +492,7 @@ class Recorder:
         def arm() -> None:
             # Only once the request is about to go: over BLE it can wait for the write lock, and a same-topic reply
             # that lands meanwhile answers something older, not this read.
+            self.__dict__.setdefault("_armed_at", {})[fut] = time.time()
             for n in names:
                 self._pending.setdefault(n, []).append(fut)
             if self.link is None:                  # with a link its send-specific mark (mark_sent) stands
@@ -501,6 +501,7 @@ class Recorder:
             await self._send_read(cmd, payload, before=arm)
             return await asyncio.wait_for(fut, timeout)
         finally:
+            self.__dict__.setdefault("_armed_at", {}).pop(fut, None)
             for n in names:
                 waiters = self._pending.get(n, [])
                 if fut in waiters:
@@ -631,6 +632,19 @@ class Recorder:
             except Exception:
                 log.exception("failed to handle %s", topic)
 
+    def _resolve_waiters(self, reply_to, data, ts: float) -> None:
+        """A reply received at `ts` answers the reads armed by then; one armed after it (the reply was received while
+        the read still waited to go out, and handled later from the queue) is left waiting for its own."""
+        armed = self.__dict__.setdefault("_armed_at", {})
+        keep = []
+        for fut in self._pending.pop(reply_to, []):
+            if armed.get(fut, 0.0) > ts:           # (a tie counts as after: a coarse clock must not hold a real reply)
+                keep.append(fut)
+            elif not fut.done():
+                fut.set_result(data)
+        if keep:
+            self._pending[reply_to] = keep
+
     def _handle(self, topic: str, data, ts: float, ours: bool | None = None) -> None:
         parts = topic.split("/", 3)
         if len(parts) < 4:
@@ -651,9 +665,7 @@ class Recorder:
             self._robot_heard(ts)
         if channel == "device" and name == "data_feedback" and isinstance(data, dict):
             reply_to = data.get("topic")
-            for fut in self._pending.pop(reply_to, []):
-                if not fut.done():
-                    fut.set_result(data)
+            self._resolve_waiters(reply_to, data, ts)
             if reply_to == "get_device_msg" and isinstance(data.get("data"), dict):
                 self._ingest(data["data"], ts, full=True)
             if reply_to == "get_wifi_list":
