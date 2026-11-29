@@ -1,4 +1,4 @@
-"""An optional Bluetooth (BLE) transport behind app.link.RobotLink (ADR 0014, fork issue #73, upstream #150).
+"""An optional Bluetooth (BLE) transport behind app.link.RobotLink (ADR 0015, fork issue #73, upstream #150).
 
 Off by default, and not a doorway of its own: RobotLink checks every command and read first (the 0002 refusal of
 cmd_vel and the other motor commands, the run-command and read allowlists) and only then picks a route. This module
@@ -13,7 +13,7 @@ to the same `on_message(topic, decoded, ts)` the cloud path uses (Ops._from_clou
 cloud spells a robot message, so DeviceMSG and replies are handled once, in one place.
 
 The device I/O is a `BleAdapter`, shaped for bleak (BlueZ) but library-agnostic. This PR has none that touches
-Bluetooth: tests use a fake. The bleak adapter is a later PR and needs a robot and a capture (ADR 0014). Framing is
+Bluetooth: tests use a fake. The bleak adapter is a later PR and needs a robot and a capture (ADR 0015). Framing is
 app/ble_packet.py's; nothing here re-implements it.
 """
 import abc
@@ -32,7 +32,7 @@ log = logging.getLogger(__name__)
 # Commands that are never carried on BLE even when RobotLink would allow them on the cloud:
 #  * the camera-on and keep-awake commands belong to the cloud video path, and the own-echo accounting for them
 #    (recorder.COUNTED_OWN) expects the cloud's echo, which a BLE send would never produce;
-#  * preview_snowbot_area_path is protobuf over BLE in the official app (ADR 0014 / 0004): not captured, so cloud only.
+#  * preview_snowbot_area_path is protobuf over BLE in the official app (ADR 0015 / 0004): not captured, so cloud only.
 NEVER_ON_BLE = frozenset({"smart_vision_control", "set_working_state", "preview_snowbot_area_path"})
 SEND_TIMEOUT_S = 5.0     # for all of one message's writes together: the awaiting caller waits this long at most
 
@@ -43,7 +43,7 @@ class DeliveryUncertain(ConnectionError):
 
 class BleAdapter(abc.ABC):
     """The device I/O a BleTransport needs: one GATT central link to one robot. Async, as bleak is. There is no real
-    implementation in this PR; the bleak one is a later PR (ADR 0014), written against this and the tests' fake.
+    implementation in this PR; the bleak one is a later PR (ADR 0015), written against this and the tests' fake.
 
     `mtu` is the agreed ATT MTU in bytes (what `ble_packet.encode_message` is given). `is_connected` is True only while
     a link is up. `write` is one GATT write-without-response of one whole Packet and raises on failure. The callback set

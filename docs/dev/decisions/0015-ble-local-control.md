@@ -1,4 +1,4 @@
-# 0014. Bluetooth (BLE) local control as an optional, off-by-default transport
+# 0015. Bluetooth (BLE) local control as an optional, off-by-default transport
 
 - **Status:** Proposed
 - **Date:** 2026-11-13
@@ -6,7 +6,7 @@
 
 > **Fork draft, not agreed upstream.** This is the fork's proposal, written to answer 0011. 0011 asks for the ADR to
 > be agreed in upstream #150 before any code, so this stays in the fork until it has been tested on a real robot and
-> taken to that issue. Until then 0007 stays Accepted: it would be marked `Superseded by 0014` only in the PR that
+> taken to that issue. Until then 0007 stays Accepted: it would be marked `Superseded by 0015` only in the PR that
 > upstream agrees. No code follows from this page yet.
 
 ## Context

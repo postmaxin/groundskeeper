@@ -67,4 +67,4 @@ The code and tests that hold the decision in place.
 | [0011](0011-bluetooth-local-control-open.md) | Bluetooth local control: open to contributors, not planned | Accepted |
 | [0012](0012-start-part-way-through-a-plan.md) | A start may begin part-way through the plan | Accepted |
 | [0013](0013-patch-mow-temporary-area.md) | Mow a patch through a temporary area the panel adds and removes | Rejected |
-| [0014](0014-ble-local-control.md) | BLE local control as an optional, off-by-default transport (fork draft) | Proposed |
+| [0015](0015-ble-local-control.md) | BLE local control as an optional, off-by-default transport (fork draft) | Proposed |

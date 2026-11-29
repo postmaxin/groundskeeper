@@ -71,7 +71,7 @@ class Ops:
         # After a sign-in the cloud checks a serial kept from the account against the new account (never mid-run).
         self.cloud.sn_source = self._kept_sn_source
         self.cloud.on_forget = self._cloud_forgot_sn
-        # The optional BLE route (app/ble.py, ADR 0014): none unless an adapter is given (there is no real one yet),
+        # The optional BLE route (app/ble.py, ADR 0015): none unless an adapter is given (there is no real one yet),
         # never in the demo, and even then only while the ble_enabled setting is on. RobotLink alone picks the route.
         self.ble = (BleTransport(ble_adapter, self._from_cloud, lambda: self.rec.sn)
                     if ble_adapter is not None and not getattr(cfg, "demo", False) else None)

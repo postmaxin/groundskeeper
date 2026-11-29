@@ -229,7 +229,7 @@ What the app's code adds **[static read]**:
 ## Bluetooth (BLE) link (not used by the panel)
 
 The panel is cloud only (ADR 0007) and sends nothing over Bluetooth. This section records how the official app's
-Bluetooth link to the robot works, so a future route (draft ADR 0014, fork only) starts from known framing. It comes
+Bluetooth link to the robot works, so a future route (draft ADR 0015, fork only) starts from known framing. It comes
 from a static read of the Android app, not from a capture: nothing was sent to a robot. Every number marked **to
 confirm** is a literal the decompiler may have shown doubled (Dart tags small integers), and waits for an HCI capture.
 

@@ -1416,7 +1416,7 @@ SETTINGS_DEFAULTS = {
     "webhook_url": None,
     "wifi_survey": "off",
     "robot_video_enabled": False,    # §13: the viewer's browser joins Agora; people only (POST /api/video/token)
-    "ble_enabled": False,            # ADR 0014: the optional Bluetooth route behind RobotLink; needs an adapter too
+    "ble_enabled": False,            # ADR 0015: the optional Bluetooth route behind RobotLink; needs an adapter too
     "metrics_enabled": False,        # #95: GET /api/metrics (Prometheus); people switch it on, tokens can't
 }
 
