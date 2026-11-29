@@ -464,7 +464,9 @@ The panel does not get into the robot, and no video passes through the panel. It
    `POST /api/video/token {camera}`: it needs a person's session (`_person`; an API token is refused, it is not in
    `TOKEN_WRITES`), answers 403 while `robot_video_enabled` is off (the default; only a person can switch it on),
    is not in the MCP `ROUTES`, sends `Cache-Control: no-store`, and logs and records nothing that contains the token,
-   key or salt. The robot service's address is built in (`video.DEFAULT_SERVICE_URL`, the one the official app
+   key or salt. A successful fetch records one event, `robot video: <camera> camera opened by <person>`, at most once
+   per person per camera per 10 minutes (kept in memory, so a restart may repeat one): an OIDC account by its name, a
+   password sign-in as "someone signed in with the password". Only the camera's shown name and the person go in it. The robot service's address is built in (`video.DEFAULT_SERVICE_URL`, the one the official app
    uses), so nobody has to find an address and paste it: a wrong one would be handed the Yarbo session.
    `YARBO_ROBOT_SERVICE_URL` (environment) replaces it if Yarbo moves the service. It is never a Settings field: the
    route sends the Yarbo session JWT to that address, so a signed-in person who could set it could collect the JWT.

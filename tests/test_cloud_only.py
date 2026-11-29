@@ -362,6 +362,26 @@ def test_no_serial_is_checked_during_a_run(tmp_path):
     assert c._kept_sn_elsewhere(threading.Event()) is None and c.sn == SN and sdk.listed == 0
 
 
+def test_the_serial_is_not_dropped_while_a_map_write_holds_the_lock(tmp_path, monkeypatch):
+    """#66: a sign-in to an account without the kept robot dropped the serial mid-write, so the write's later steps
+    and its rollback went to snowbot/None/... Like an open run, a held writer lock defers the check."""
+    o, env, store = _ops(tmp_path, monkeypatch)
+    sdk = FakeSDK([SN2])                                         # the new account lacks the kept robot
+    c = cloud(tmp_path, sdk, sn=SN)
+    c.sn_source, c.on_forget, c._check_sn = o._kept_sn_source, o.rec.forget_account_sn, True
+    o.rec.keep_sn(SN)
+
+    async def during_write():
+        async with o.map_writer.lock:
+            assert c._kept_sn_elsewhere(threading.Event()) is None
+            assert c.sn == SN and c._check_sn and sdk.listed == 0    # kept, check still pending, nothing asked
+        c._check_tried_at = 0.0
+        assert c._kept_sn_elsewhere(threading.Event()) is not None   # the write is over: the check runs
+        assert c.sn is None
+
+    run(during_write())
+
+
 @pytest.mark.parametrize("source", ["heart_beat", "settings"])
 def test_an_older_installs_serial_is_checked_too(tmp_path, source):
     """The cloud is the only route: a robot the signed-in account doesn't list can't be reached, whatever gave its

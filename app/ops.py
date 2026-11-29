@@ -180,8 +180,10 @@ class Ops:
 
     def _kept_sn_source(self) -> str | None:
         """Where the kept serial came from, for the cloud's check after a sign-in; None defers the check while the
-        robot is mowing (a run is open or its flags say a plan is going): the guards must keep watching it."""
-        if self.rec.run_id or self.rec.plan_active() is True:
+        robot is mowing (a run is open or its flags say a plan is going): the guards must keep watching it. Also
+        deferred while a map or settings write holds the writer's lock: its later steps and its rollback publish to
+        the cloud's current serial, which must not change under it (#66)."""
+        if self.rec.run_id or self.rec.plan_active() is True or self.map_writer.lock.locked():
             return None
         return found_sn(self.store).get("from")
 

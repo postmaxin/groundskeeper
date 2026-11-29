@@ -61,6 +61,11 @@ someone else on your network cannot claim the panel before you do. Sessions last
 - **Behind a reverse proxy** (for https or a hostname): set `PANEL_URL` to the address people open, so changes
   from the pages are accepted. Also set `FORWARDED_ALLOW_IPS` to the proxy's address, so the limit on wrong
   passwords counts each visitor rather than the proxy as a whole.
+  **The proxy that ends TLS must send `X-Forwarded-Proto: https`** (Caddy and Traefik do by default; in nginx add
+  `proxy_set_header X-Forwarded-Proto $scheme;`). The panel talks plain http to the proxy, so that header is how it
+  knows people are on https. Without it the password sign-in cookie is not marked Secure, and a browser will send
+  it over plain http too. With OpenID Connect the https `PANEL_URL` covers this for the OIDC cookies, but a
+  password sign-in still needs the header. In Kubernetes, put `FORWARDED_ALLOW_IPS` under `env` in the chart's values.
 - **Other web apps on the same host:** browsers send the panel's sign-in cookie to every port of that host. If you
   run apps there that you don't trust, give the panel its own hostname.
 - `/health` stays open for Docker and uptime checks. It reports the version, whether the robot is reachable and
