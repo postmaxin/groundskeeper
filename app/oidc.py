@@ -22,6 +22,7 @@ cookie signed with the panel's own key, so nothing is kept server-side between t
 signature is checked against the provider's JWKS (asymmetric algorithms only; `none` and HS* are refused), then
 `iss`, `aud`, `azp`, `exp`, `iat` and `nonce`. Groups come from the ID token, or from userinfo when the token has no
 such claim. There is one role: everyone let in is the admin, as with the password."""
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -46,6 +47,7 @@ COOKIE_PATH = "/api/auth/oidc"
 FLOW_S = 600                          # a sign-in must come back from the provider within this
 DISCOVERY_S = 3600                    # how long the provider's configuration is kept before it is read again
 KIDLESS_REFETCH_S = 30                # a token with no kid that fails its signature may re-read the keys this often
+DISCOVERY_FAIL_S = 5                  # how long a failed read is remembered, so an outage isn't asked about per request
 LEEWAY_S = 60                         # clock difference allowed on exp / iat
 ASYMMETRIC = frozenset({"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"})
 
@@ -83,7 +85,10 @@ def _list(name: str) -> frozenset[str]:
 
 
 def _https(url: str) -> bool:
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:                 # an unmatched bracket in the host, such as "https://["
+        return False
     return parts.scheme == "https" and bool(parts.netloc)
 
 
@@ -174,6 +179,8 @@ class OIDC:
         self._http = http or httpx.AsyncClient(timeout=10, follow_redirects=False)
         self._config: dict | None = None
         self._config_at = 0.0
+        self._config_failed: tuple[float, str, str] | None = None     # when the last read failed: code, detail
+        self._config_lock = asyncio.Lock()                # one read at a time: a burst of starts makes one request
         self._jwks: dict | None = None
         self._kidless_refetch_at = 0.0                    # when a failing kid-less token last made the keys be re-read
 
@@ -196,6 +203,19 @@ class OIDC:
     async def config(self) -> dict:
         if self._config and time.time() - self._config_at < DISCOVERY_S:
             return self._config
+        async with self._config_lock:
+            if self._config and time.time() - self._config_at < DISCOVERY_S:
+                return self._config
+            failed = self._config_failed
+            if failed and 0 <= time.time() - failed[0] < DISCOVERY_FAIL_S:
+                raise OIDCError(failed[1], failed[2]) from None      # answered from memory, no request
+            try:
+                return await self._read_config()
+            except OIDCError as exc:
+                self._config_failed = (time.time(), exc.code, str(exc))
+                raise
+
+    async def _read_config(self) -> dict:
         s = self.settings
         c = await self._get_json(s.issuer.rstrip("/") + "/.well-known/openid-configuration")
         if str(c.get("issuer", "")).rstrip("/") != s.issuer.rstrip("/"):

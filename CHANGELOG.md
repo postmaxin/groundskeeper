@@ -23,6 +23,10 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 - **Behind a TLS proxy, send `X-Forwarded-Proto: https`** (#14). Without it the password sign-in cookie isn't
   Secure. The reverse-proxy note in Settings help and `.env.example` now say so, and a test pins the behaviour.
 
+- **OIDC sign-in no longer asks a provider that is down on every attempt** (#11). A failed read of the provider's
+  configuration is remembered for 5 seconds, so a burst of sign-in starts during an outage makes one outbound request
+  instead of one each.
+
 ### Added
 
 - **Events note who opened the robot video** (#31): *robot video: front camera opened by …*, at most once per person

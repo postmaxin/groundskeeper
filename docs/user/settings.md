@@ -111,6 +111,10 @@ Settings page, so nobody who is signed in can widen who may sign in:
 - **A provider that rotates its signing key.** If the provider's key has no key ID (`kid`) and it rotates the key, the
   panel notices a signature that no longer checks, re-reads the provider's keys and tries once more, so sign-in keeps
   working. It does this at most once every 30 seconds.
+- **A provider that is down.** The panel reads the provider's configuration when someone starts a sign-in. If that
+  fails, it remembers the failure for 5 seconds and answers further attempts from memory (the sign-in page says the
+  provider is unavailable); the next attempt after that asks again, so sign-in works again soon after the provider
+  does.
 - **Locked out because the provider is down or wrong?** This can only happen once you turned the password off.
   Remove `PANEL_PASSWORD=off` from the panel's environment (or set it to anything else) and restart the panel: the
   password form is back, and your old password works again. If you never set one, the panel's log
