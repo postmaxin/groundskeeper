@@ -1301,7 +1301,8 @@ class Recorder:
                 # Waiting is set when the request is about to go (after any wait for BLE's write lock, so an answer
                 # that lands while it is queued is not taken for this ask's), and before it is written: over BLE the
                 # answer can be handled before the send returns (as with a request's future).
-                at = now + (time.time() - t0)          # the time and place it goes out, not when it queued
+                waited = time.time() - t0              # the time and place it goes out, not when it queued;
+                at = now + waited if waited >= 1 else now   # a wait of under a second is only clock noise
                 self._wifi_waiting = ask = (at, self.t.get("x"), self.t.get("y"))
                 self._wifi_asked = at
                 s["asked"] += 1
