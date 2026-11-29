@@ -45,6 +45,7 @@ COOKIE = "gk_oidc"                    # the flow in progress: state, nonce, PKCE
 COOKIE_PATH = "/api/auth/oidc"
 FLOW_S = 600                          # a sign-in must come back from the provider within this
 DISCOVERY_S = 3600                    # how long the provider's configuration is kept before it is read again
+KIDLESS_REFETCH_S = 30                # a token with no kid that fails its signature may re-read the keys this often
 LEEWAY_S = 60                         # clock difference allowed on exp / iat
 ASYMMETRIC = frozenset({"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"})
 
@@ -174,6 +175,7 @@ class OIDC:
         self._config: dict | None = None
         self._config_at = 0.0
         self._jwks: dict | None = None
+        self._kidless_refetch_at = 0.0                    # when a failing kid-less token last made the keys be re-read
 
     # -- the provider ------------------------------------------------------------------------------------------------
     async def _get_json(self, url: str, **kw) -> dict:
@@ -207,8 +209,8 @@ class OIDC:
         self._config, self._config_at, self._jwks = c, time.time(), None
         return c
 
-    async def _key_for(self, kid: str | None, alg: str) -> jwt.PyJWK:
-        for fresh in (False, True):                       # a kid we don't know may be a rotated key: read once more
+    async def _key_for(self, kid: str | None, alg: str, retry: bool = True) -> jwt.PyJWK:
+        for fresh in (False, True) if retry else (False,):    # a kid we don't know may be a rotated key: read again
             if fresh or self._jwks is None:
                 self._jwks = await self._get_json((await self.config())["jwks_uri"])
             try:
@@ -331,10 +333,20 @@ class OIDC:
         allowed = ASYMMETRIC & set(c.get("id_token_signing_alg_values_supported") or ASYMMETRIC)
         if alg not in allowed:
             raise OIDCError("token", f"ID token algorithm {alg!r} is not accepted")
-        key = await self._key_for(header.get("kid"), alg)
+        kid = header.get("kid")
+        key = await self._key_for(kid, alg)
         try:
-            claims = jwt.decode(token, key=key.key, algorithms=[alg], audience=s.client_id, issuer=c["issuer"],
-                                leeway=LEEWAY_S, options={"require": ["exp", "iat", "iss", "aud", "sub"]})
+            try:
+                claims = self._decode(token, key, alg)
+            except jwt.InvalidSignatureError:
+                # With no kid the one cached key is all we have, so a rotated key looks like a bad signature. Read the
+                # keys once more and try once more, but at most once per KIDLESS_REFETCH_S, so bad tokens can't make
+                # the panel hammer the provider.
+                if kid is not None or time.time() - self._kidless_refetch_at < KIDLESS_REFETCH_S:
+                    raise
+                self._kidless_refetch_at = time.time()
+                self._jwks = None
+                claims = self._decode(token, await self._key_for(None, alg, retry=False), alg)
         except jwt.PyJWTError as exc:
             raise OIDCError("token", f"ID token refused: {exc}") from None
         aud = claims["aud"]
@@ -343,6 +355,11 @@ class OIDC:
         if not hmac.compare_digest(str(claims.get("nonce", "")).encode(), nonce.encode()):
             raise OIDCError("token", "ID token nonce does not match this sign-in")
         return claims
+
+    def _decode(self, token: str, key: jwt.PyJWK, alg: str) -> dict:
+        return jwt.decode(token, key=key.key, algorithms=[alg], audience=self.settings.client_id,
+                          issuer=self._config["issuer"], leeway=LEEWAY_S,
+                          options={"require": ["exp", "iat", "iss", "aud", "sub"]})
 
     async def _userinfo(self, access_token, sub) -> dict:
         url = (await self.config()).get("userinfo_endpoint")

@@ -255,6 +255,37 @@ def test_a_provider_that_names_no_key_id_works_with_its_one_key(panel):
     assert sign_in(p).headers["location"] == "/" and signed_in(p)
 
 
+def test_a_rotated_key_without_a_key_id_signs_in_on_the_first_try(panel):
+    p = panel()
+    p.idp.published, p.idp.kid = [(p.idp.key, None)], None
+    assert sign_in(p).headers["location"] == "/" and signed_in(p)
+    reads = p.idp.jwks_reads
+    p.c.cookies.clear()
+    new = _rsa()
+    p.idp.published, p.idp.key = [(new, None)], new
+    assert sign_in(p).headers["location"] == "/" and signed_in(p)
+    assert p.idp.jwks_reads == reads + 1
+
+
+def test_a_kid_less_token_that_keeps_failing_makes_one_refetch_not_a_loop(panel, monkeypatch):
+    p = panel()
+    p.idp.published, p.idp.kid = [(p.idp.key, None)], None
+    sign_in(p)
+    reads = p.idp.jwks_reads
+    now = [time.time()]
+    monkeypatch.setattr(oidc.time, "time", lambda: now[0])
+    p.idp.sign_with = (_rsa(), None, "RS256")                         # a key the provider never publishes
+    for _ in range(4):
+        p.c.cookies.clear()
+        assert refused(sign_in(p)) == "token"
+    assert p.idp.jwks_reads == reads + 1                              # one refetch for four bad tokens
+    now[0] += oidc.KIDLESS_REFETCH_S + 1
+    p.c.cookies.clear()
+    assert refused(sign_in(p)) == "token"
+    assert p.idp.jwks_reads == reads + 2
+    assert not signed_in(p)
+
+
 def test_a_verified_email_in_an_allowed_domain_is_let_in(panel):
     p = panel(OIDC_ALLOWED_GROUPS="", OIDC_ALLOWED_DOMAINS="Example.org")
     p.idp.drop = {"groups"}

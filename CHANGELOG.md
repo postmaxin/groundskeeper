@@ -5,6 +5,12 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ## Unreleased
 
+### Fixed
+
+- **OIDC sign-in survives a key rotation at a provider that publishes keys without a `kid`** (#13). When the ID
+  token's signature fails and it names no key, the panel now re-reads the provider's keys once (at most every 30
+  seconds) and tries again, instead of refusing everyone until the hourly refresh.
+
 ### Added
 
 - **An optional Bluetooth route behind the panel's one doorway** (part of #73): off by default (`ble_enabled`) and
