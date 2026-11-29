@@ -5,6 +5,17 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ## Unreleased
 
+### Fixed
+
+- **Signing in to another Yarbo account can no longer change the robot's serial in the middle of a map or settings
+  write** (#66). The check that drops a serial the new account doesn't list now waits until the write has finished,
+  as it already did while a run is open.
+
+### Documented
+
+- **Behind a TLS proxy, send `X-Forwarded-Proto: https`** (#14). Without it the password sign-in cookie isn't
+  Secure. The reverse-proxy note in Settings help and `.env.example` now say so, and a test pins the behaviour.
+
 ### Added
 
 - **Events note who opened the robot video** (#31): *robot video: front camera opened by …*, at most once per person
