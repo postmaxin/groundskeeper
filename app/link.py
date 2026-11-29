@@ -104,10 +104,12 @@ class RobotLink:
         check_read_only(cmd)
         return self._send(cmd, payload or {}, reading=True)
 
-    async def aread(self, cmd: str, payload: dict | None = None) -> str:
-        """A read request that may take the BLE route: awaited, so a slow write never stalls the caller's loop."""
+    async def aread(self, cmd: str, payload: dict | None = None, before=None) -> str:
+        """A read request that may take the BLE route: awaited, so a slow write never stalls the caller's loop.
+        `before` is called once, right before the request goes out on either route (on BLE: after the write lock is
+        taken), so the caller can start waiting for the reply then and not while the read is queued."""
         check_read_only(cmd)
-        return await self._asend(cmd, payload or {}, reading=True)
+        return await self._asend(cmd, payload or {}, reading=True, before=before)
 
     def command(self, cmd: str, payload: dict) -> str:
         """A run command, cloud only and synchronous. Returns the route it went."""
@@ -164,7 +166,8 @@ class RobotLink:
             raise
         return self._sent(cmd, route, reading)
 
-    async def _asend(self, cmd: str, payload: dict, reading: bool = False, recheck=None, no_wait: bool = False) -> str:
+    async def _asend(self, cmd: str, payload: dict, reading: bool = False, recheck=None, no_wait: bool = False,
+                     before=None) -> str:
         route, transport, undo = self._begin(cmd, reading, False, ble=True)
 
         def last_word() -> None:
@@ -172,6 +175,8 @@ class RobotLink:
                 raise NoRoute("Bluetooth was switched off before the command went")   # never moved to the cloud
             if recheck is not None:
                 recheck()
+            if before is not None:
+                before()                 # last, so a refusal above leaves nothing armed
 
         try:
             if route == ROUTE_BLE:

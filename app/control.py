@@ -514,7 +514,7 @@ class Controller:
         publishing the outcome as `last` (the panel's buttons: a browser request is not held open for a minute)."""
         args = args or {}
         started = time.time()
-        mine = None
+        mine = payload = checks = None
         # The BLE send slot is taken before anything is decided: the context, the checks and the start's hold are
         # all made after any wait for another BLE message, with no await between them and the send but the write.
         slot = getattr(self.link, "send_slot", None)
@@ -573,9 +573,10 @@ class Controller:
                 # BLE only: it may still arrive. A person's run-affecting command then counts as taken over, as if sent.
                 if actor != "guard" and cmd not in RUN_NEUTRAL:
                     self.last_human_cmd_at = time.time()
-                result = {"sent": False, "cmd": cmd, "error": str(exc), "uncertain": True}
+                result = {"sent": False, "cmd": cmd, "error": str(exc), "uncertain": True, "route": "ble",
+                          "payload": payload, "checks": checks}
             except Exception as exc:
-                result = {"sent": False, "cmd": cmd, "error": str(exc)}
+                result = {"sent": False, "cmd": cmd, "error": str(exc), "payload": payload, "checks": checks}
         # Confirmation runs outside the lock: a Pause pressed while a start is still being confirmed goes out now.
         background = result["sent"] and wait == "background"
         if background:
