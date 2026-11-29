@@ -1,12 +1,12 @@
 """An installed wheel is whole (#9): its bundled catalog, web UI and Help pages are found, not just the code.
-Builds the wheel, unpacks it away from the checkout and runs the panel's own imports against that copy."""
+Lays out what the wheel config in pyproject.toml ships, away from the checkout, and runs the panel's own imports
+against that copy. (Offline: building the wheel itself needs the network for hatchling.)"""
+import os
 import shutil
 import subprocess
 import sys
-import zipfile
+import tomllib
 from pathlib import Path
-
-import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -29,32 +29,31 @@ print("ok")
 """
 
 
-def _build(out: Path) -> Path:
-    cmd = ["uv", "build", "--wheel", "--out-dir", str(out), str(ROOT)] if shutil.which("uv") else None
-    if not cmd:
-        pytest.skip("uv is not installed")
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode:
-        pytest.skip(f"could not build the wheel (offline?): {r.stderr[-300:]}")
-    return next(out.glob("*.whl"))
+def _install(site: Path) -> None:
+    """The installed layout without a build (a build needs the network for hatchling): app/ plus every
+    force-include entry of the wheel config in pyproject.toml, copied where the wheel would put it."""
+    wheel = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["hatch"]["build"]["targets"]["wheel"]
+    assert wheel["packages"] == ["app"]
+    shutil.copytree(ROOT / "app", site / "app", ignore=shutil.ignore_patterns("__pycache__"))
+    for src, dest in wheel["force-include"].items():
+        assert dest.startswith("app/_data/"), dest        # nothing generic at the top of site-packages
+        (site / dest).parent.mkdir(parents=True, exist_ok=True)
+        if (ROOT / src).is_dir():
+            shutil.copytree(ROOT / src, site / dest, ignore=shutil.ignore_patterns("vendor", "__pycache__"))
+        else:
+            shutil.copy(ROOT / src, site / dest)
 
 
-def test_an_installed_wheel_finds_its_catalog_web_and_help(tmp_path):
-    wheel = _build(tmp_path / "dist")
+def test_an_installed_copy_finds_its_catalog_web_and_help(tmp_path):
     site = tmp_path / "site"
-    with zipfile.ZipFile(wheel) as z:
-        z.extractall(site)
-    names = {p.relative_to(site).as_posix() for p in site.rglob("*") if p.is_file()}
-    # Nothing generic lands at the top of site-packages.
-    assert {n.split("/")[0] for n in names} <= {"app", next(n for n in names if n.endswith(".dist-info/METADATA")).split("/")[0]}
-    assert "app/_data/web/index.html" in names and "app/_data/CHANGELOG.md" in names
-    assert any(n.startswith("app/_data/catalog/sources/") for n in names)
-    assert any(n.startswith("app/_data/docs/user/") for n in names)
+    _install(site)
+    assert (site / "app/_data/web/index.html").is_file() and (site / "app/_data/CHANGELOG.md").is_file()
+    assert list((site / "app/_data/catalog/sources").rglob("*.json")) and list((site / "app/_data/docs/user").glob("*.md"))
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
+    keep = {k: v for k, v in os.environ.items() if k in ("SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE")}
     r = subprocess.run([sys.executable, "-c", PROBE, str(site)], cwd=elsewhere, capture_output=True, text=True,
-                       env={"PYTHONPATH": str(site), "PATH": "", "DATA_DIR": str(elsewhere), "PANEL_AUTH": "off",
-                            **{k: v for k, v in __import__("os").environ.items() if k in ("SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE")}})
+                       env={"PYTHONPATH": str(site), "DATA_DIR": str(elsewhere), "PANEL_AUTH": "off", **keep})
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout + r.stderr
 
 
