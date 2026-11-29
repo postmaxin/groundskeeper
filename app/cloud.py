@@ -42,7 +42,9 @@ class CloudTransport:
         # Set by Ops: where the kept serial came from ("account"; older installs "heart_beat" or "settings"; None to
         # skip the check, as during a run), and what to do when a serial the signed-in account lacks is dropped.
         self.sn_source: Callable[[], str | None] | None = None
-        self.on_forget: Callable[[str], None] | None = None
+        # on_forget(sn) -> bool: called on the worker thread; it must drop the serial (set `sn` to None) itself, on the
+        # thread that publishes, and answer True, or answer False to keep it (a write is under way: #94).
+        self.on_forget: Callable[[str], bool] | None = None
         self._check_sn = False           # after a sign-in: is the kept serial on this account?
         self._check_tried_at = 0.0
         self._devices_at = 0.0
@@ -267,14 +269,28 @@ class CloudTransport:
             return None                         # the lookup failed: still pending
         if self.sn_source() is None:
             return None                         # the robot started mowing while the account answered: later
-        self._check_sn = False
         if any(d.sn == self.sn for d in robots):
+            self._check_sn = False
             return None
+        if not self._drop_sn(self.sn):
+            self._check_tried_at = 0.0          # refused (a write is under way): still pending, asked again soon
+            return None
+        self._check_sn = False
         log.info("the signed-in Yarbo account has no robot with the kept serial: finding the robot again")
-        dropped, self.sn = self.sn, None
-        if self.on_forget:
-            self.on_forget(dropped)
         return robots
+
+    def _drop_sn(self, sn: str) -> bool:
+        """Forget the kept serial. Without Ops it is just cleared. With Ops the decision and the clearing both happen
+        on the event loop, where the map writer's lock is, so no write can start between them (#94); anything but a
+        clear True answer (no loop, loop closing, no answer in time) keeps the serial."""
+        if not self.on_forget:
+            self.sn = None
+            return True
+        try:
+            return self.on_forget(sn) is True and self.sn is None
+        except Exception as exc:
+            log.warning("could not drop the kept serial: %s", type(exc).__name__)
+            return False
 
     def _run(self, stop: threading.Event) -> None:
         delay = 5
@@ -407,12 +423,14 @@ class CloudTransport:
         """Only app.link.RobotLink calls this (for Controller and MapWriter, after their checks, and for reads).
         Raises if not connected."""
         with self._lock:
-            client = self._mqtt
+            client, sn = self._mqtt, self.sn     # one read: the topic must not change while it is built
+        if not sn:
+            raise ConnectionError("the cloud has no robot serial")     # never snowbot/None/...
         if not (client and self.connected):
             raise ConnectionError(f"cloud is {self.state}")
         # QoS 0 (paho's default) on purpose: at QoS 1 or 2 paho queues the message even when it returns NO_CONN, so
         # raising on rc != 0 below would report a failed send that is then delivered anyway.
-        info = client.publish(f"snowbot/{self.sn}/app/{cmd}", encode(payload))
+        info = client.publish(f"snowbot/{sn}/app/{cmd}", encode(payload))
         rc = getattr(info, "rc", 0)      # paho: non-zero when the client did not take the message (4 = not connected)
         if rc != 0:
             raise ConnectionError(f"the cloud did not take the message (MQTT error {rc})")

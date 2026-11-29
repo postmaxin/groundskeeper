@@ -1,6 +1,7 @@
 """Phase 2 orchestration: cloud session, control, gates, during-run guards, the scheduler, alerts, maintenance and
 the follow-cam. Kept out of the recorder so recording stays simple and always on."""
 import asyncio
+import concurrent.futures
 import logging
 import time
 from datetime import datetime
@@ -187,10 +188,38 @@ class Ops:
             return None
         return found_sn(self.store).get("from")
 
-    def _cloud_forgot_sn(self, sn: str) -> None:
-        """From the cloud worker thread: the signed-in account has no robot with serial `sn`."""
-        if self._loop:
-            self._loop.call_soon_threadsafe(self.rec.forget_account_sn, sn)
+    def _cloud_forgot_sn(self, sn: str) -> bool:
+        """From the cloud worker thread: the signed-in account has no robot with serial `sn`. Decided and done on the
+        event loop, where the map writer's lock lives: a write that holds it keeps the serial (False, the cloud asks
+        again later), and none can start before the serial is gone, so no write publishes to snowbot/None/... (#94).
+        False too when there is no loop to ask or it does not answer: fail closed."""
+        loop = self._loop
+        if loop is None:
+            return False
+        answer: concurrent.futures.Future = concurrent.futures.Future()
+
+        def decide() -> None:
+            if not answer.set_running_or_notify_cancel():
+                return                                  # the worker gave up waiting: nothing is done
+            try:
+                if self.map_writer.lock.locked() or self.cloud.sn != sn:
+                    answer.set_result(False)
+                    return
+                self.cloud.sn = None
+                self.rec.forget_account_sn(sn)
+                answer.set_result(True)
+            except BaseException as exc:
+                answer.set_exception(exc)
+
+        try:
+            loop.call_soon_threadsafe(decide)
+            return answer.result(timeout=10)
+        except concurrent.futures.TimeoutError:
+            if answer.cancel():                         # not yet running: it will now do nothing
+                return False
+            return answer.result()                      # running: it is quick, wait it out
+        except RuntimeError:
+            return False                                # the loop is closed
 
     def _cloud_found_sn(self, sn: str) -> None:
         """From the cloud worker thread: the account's only robot gave the serial. Kept on the event loop."""

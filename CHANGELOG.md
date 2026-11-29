@@ -10,6 +10,9 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 - **Signing in to another Yarbo account can no longer change the robot's serial in the middle of a map or settings
   write** (#66). The check that drops a serial the new account doesn't list now waits until the write has finished,
   as it already did while a run is open.
+- **A map or settings write that starts just as that check drops the serial can no longer publish to the wrong
+  topic** (#94). The serial is now dropped on the same event loop the writer's lock is on, and the cloud refuses to
+  publish without one.
 
 ### Documented
 
