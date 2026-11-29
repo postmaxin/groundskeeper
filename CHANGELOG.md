@@ -5,6 +5,12 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ## Unreleased
 
+### Fixed
+
+- **OIDC sign-in no longer asks a provider that is down on every attempt** (#11). A failed read of the provider's
+  configuration is remembered for 5 seconds, so a burst of sign-in starts during an outage makes one outbound request
+  instead of one each.
+
 ### Added
 
 - **An optional Bluetooth route behind the panel's one doorway** (part of #73): off by default (`ble_enabled`) and

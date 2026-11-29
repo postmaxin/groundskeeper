@@ -249,6 +249,28 @@ def test_a_rotated_signing_key_is_fetched_once_more(panel):
     assert p.idp.jwks_reads == reads + 1
 
 
+def test_a_provider_that_is_down_is_asked_once_per_interval_not_once_per_start(panel, monkeypatch):
+    p = panel()
+    asked = []
+
+    def down(request):
+        asked.append(str(request.url))
+        raise httpx.ConnectError("provider is down")
+    main.app.state.oidc._http = httpx.AsyncClient(transport=httpx.MockTransport(down))
+    now = [time.time()]
+    monkeypatch.setattr(oidc.time, "time", lambda: now[0])
+    for _ in range(5):
+        r = p.c.get("/api/auth/oidc/start", follow_redirects=False)
+        assert refused(r) == "unavailable"
+    assert len(asked) == 1
+    now[0] += oidc.DISCOVERY_FAIL_S + 1                               # the interval is over: ask again
+    p.c.get("/api/auth/oidc/start", follow_redirects=False)
+    assert len(asked) == 2
+    main.app.state.oidc._http = httpx.AsyncClient(transport=httpx.MockTransport(p.idp.handle))
+    now[0] += oidc.DISCOVERY_FAIL_S + 1                               # the provider is back: sign-in works again
+    assert sign_in(p).status_code == 303 and signed_in(p)
+
+
 def test_a_provider_that_names_no_key_id_works_with_its_one_key(panel):
     p = panel()
     p.idp.published, p.idp.kid = [(p.idp.key, None)], None
