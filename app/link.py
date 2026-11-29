@@ -22,6 +22,7 @@ never blocks); `acommand()` and `aread()` are awaitable and may take the BLE rou
 caller's own event loop (never a thread, never a blocked loop). Controller and Recorder use the awaitable forms.
 """
 import asyncio
+import contextlib
 import time
 
 from .ble import NEVER_ON_BLE, DeliveryUncertain
@@ -119,6 +120,13 @@ class RobotLink:
         whatever it raises refuses the command with nothing sent."""
         self._command_checks(cmd, payload)
         return await self._asend(cmd, payload, recheck=recheck)
+
+    def send_slot(self):
+        """For Controller.send: hold the BLE write lock (when there is a BLE transport) while it decides and sends, so a
+        send queued behind another BLE message never goes on checks made before it waited. Nothing to hold without
+        BLE: the cloud's publish never waits."""
+        b = self.ble
+        return b.slot() if b is not None and hasattr(b, "slot") else contextlib.nullcontext()
 
     def write_command(self, cmd: str, payload: dict, route: str | None = None) -> str:
         """A captured write (MapWriter only). Returns the route it went. `route` is the write's route so far (MapWriter

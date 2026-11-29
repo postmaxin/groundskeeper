@@ -642,5 +642,63 @@ async def test_bluetooth_switched_off_while_a_start_waits_leaves_no_start_holdin
     release.set()
     out = await send
     await first
-    assert out["sent"] is False and "Bluetooth was switched off" in out["error"], out
+    assert out["sent"] is False and out.get("error"), out    # decided after the wait: no route by then
     assert _topics(ad) == ["get_map"] and c.start_out is None
+
+
+# -- the Controller takes the BLE send slot before it decides (Copilot on #78): nothing it checks can go stale -------
+
+def _controller_with(lk, ctx):
+    c, store = _controller(lk)
+
+    async def context(args):
+        return dict(ctx)
+
+    c._context = context
+    return c, store
+
+
+@arun
+async def test_a_send_waiting_behind_a_ble_message_is_decided_on_the_context_after_the_wait(rig):
+    """A guard's resume must not go on a 'yard clear' read before it waited: the context is read once it holds the
+    slot, so a person seen meanwhile refuses it."""
+    lk, cl, ad, *_ = await rig()
+    ctx = {"snapshot_age_s": 1, "route_state": "connected", "plans": [{"id": 1}], "error_code": 0, "battery": 90,
+           "running": True, "yard": {"ok": True, "detail": "clear"}, "phone_app_active": False,
+           "conditions": "Dry", "presence": True, "writing": False}
+    c, _ = _controller_with(lk, ctx)
+    first, release = await _hold_the_write_lock(ad, lk)
+    send = asyncio.create_task(c.send("resume", actor="guard", wait=False))
+    await asyncio.sleep(0.05)
+    ctx["yard"] = {"ok": False, "detail": "person seen"}            # Frigate reports a person meanwhile
+    release.set()
+    out = await send
+    await first
+    assert out["sent"] is False and "refused" in out, out
+    assert _topics(ad) == ["get_map"]
+
+
+@arun
+async def test_a_starts_hold_begins_when_it_holds_the_slot_not_when_it_queued(rig):
+    lk, cl, ad, *_ = await rig()
+    c, _ = _controller(lk)
+    first, release = await _hold_the_write_lock(ad, lk)
+    send = asyncio.create_task(c.send("resume", wait=False))
+    await asyncio.sleep(0.1)
+    released_at = __import__("time").time()
+    release.set()
+    out = await send
+    await first
+    assert out["sent"] is True and _topics(ad) == ["get_map", "resume"], out
+    assert c.start_out is not None and c.start_out["at"] >= released_at   # the late-watch timer starts at the send
+
+
+@arun
+async def test_the_controllers_slot_is_released_after_the_send_and_on_a_refusal(rig):
+    lk, cl, ad, *_ = await rig()
+    c, store = _controller(lk)
+    store.set_setting("control_enabled", False)
+    assert (await c.send("pause", wait=False))["sent"] is False
+    store.set_setting("control_enabled", True)
+    assert (await c.send("pause", wait=False))["sent"] is True
+    assert await asyncio.wait_for(lk.aread("get_map"), 1) == "ble"       # nothing is left holding the write lock

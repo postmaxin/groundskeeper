@@ -12,6 +12,7 @@ The robot sends no reply to run commands (seen 2026-10-05: nothing for start_pla
 command is confirmed by the robot's state changing the way the command should change it (CONFIRM below).
 """
 import asyncio
+import contextlib
 import contextvars
 import json
 import logging
@@ -469,7 +470,10 @@ class Controller:
         args = args or {}
         started = time.time()
         mine = None
-        async with self._lock:
+        # The BLE send slot is taken before anything is decided: the context, the checks and the start's hold are
+        # all made after any wait for another BLE message, with no await between them and the send but the write.
+        slot = getattr(self.link, "send_slot", None)
+        async with self._lock, (slot() if slot else contextlib.nullcontext()):
             try:
                 if cmd in HARD_BLOCKED:
                     raise Refused(f"{cmd} is permanently blocked")

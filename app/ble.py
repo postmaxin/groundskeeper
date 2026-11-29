@@ -18,6 +18,7 @@ app/ble_packet.py's; nothing here re-implements it.
 """
 import abc
 import asyncio
+import contextlib
 import json
 import logging
 import threading
@@ -96,6 +97,7 @@ class BleTransport:
         self._reasm = ble_packet.Reassembler()
         self._rlock = threading.Lock()   # the Reassembler is fed from the adapter's thread
         self._wlock = asyncio.Lock()     # one message's chunks are written without another's between them
+        self._slot_owner = None          # the task holding _wlock through slot(), whose publish needs no second take
         adapter.set_notify_callback(self._notified)
 
     # -- state, as RobotLink reads it from the cloud transport ----------------------------------------------------
@@ -135,6 +137,22 @@ class BleTransport:
             log.warning("BLE disconnect failed")
 
     # -- out ---------------------------------------------------------------------------------------------------------
+    @contextlib.asynccontextmanager
+    async def slot(self):
+        """Hold the write lock for a whole decision: the Controller takes it before it reads the context and runs its
+        checks, so the send that follows goes with no wait between the checks and the first chunk. A publish from the
+        task holding the slot uses it as is; every other send waits for it."""
+        task = asyncio.current_task()
+        if task is not None and self._slot_owner is task:
+            yield
+            return
+        async with self._wlock:
+            self._slot_owner = task
+            try:
+                yield
+            finally:
+                self._slot_owner = None
+
     async def publish(self, cmd: str, payload: dict, recheck=None) -> None:
         """Only app.link.RobotLink calls this, after its checks. Raises ConnectionError when the message did not all go;
         it is never sent again (the link does not retry or fall back to the cloud). Awaited on the caller's loop.
@@ -150,7 +168,9 @@ class BleTransport:
             chunks = ble_packet.encode_message(cmd, body, self.adapter.mtu, self.compress)
         except ValueError as exc:
             raise ConnectionError(f"BLE could not frame {cmd}: {exc}") from exc
-        async with self._wlock:
+        task = asyncio.current_task()
+        held = task is not None and self._slot_owner is task      # this task already holds the lock (slot())
+        async with contextlib.nullcontext() if held else self._wlock:
             if not self.connected:       # re-checked: a send queued behind one that timed out must not follow it
                 raise ConnectionError(f"BLE is {self.state}")
             if recheck is not None:
