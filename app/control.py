@@ -20,6 +20,7 @@ import time
 
 from . import why
 from .ble import DeliveryUncertain
+from .link import NoRoute
 
 log = logging.getLogger(__name__)
 
@@ -503,10 +504,10 @@ class Controller:
                 except asyncio.CancelledError:
                     self._cancelled_send(cmd, args, actor, fut)
                     raise
-                except Refused:
+                except (Refused, NoRoute):
                     fut.cancel()
                     if mine is not None and self.start_out is mine:
-                        self.start_out = None     # refused before anything went: no start to wait for
+                        self.start_out = None     # refused, or no route, before anything went: no start to wait for
                     raise
                 # A run-neutral command (RUN_NEUTRAL) must not look like a person taking over (the guards,
                 # ops._people_cmd_at, would stop retrying a pause or dock that didn't take).

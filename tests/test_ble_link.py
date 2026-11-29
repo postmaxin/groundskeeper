@@ -627,3 +627,20 @@ async def test_a_send_cancelled_mid_write_is_audited_and_still_counts_as_a_perso
     rows = store.control_log(10)
     assert len(rows) == 1 and rows[0]["cmd"] == "pause", rows       # a cancelled send still leaves its audit row
     assert "uncertain" in str(rows[0]["result"]) and "may or may not have been delivered" in str(rows[0]["result"])
+
+
+@arun
+async def test_bluetooth_switched_off_while_a_start_waits_leaves_no_start_holding_later_writes(rig):
+    lk, cl, ad, *_ = await rig()
+    enabled = [True]
+    lk.ble_enabled = lambda: enabled[0]
+    c, _ = _controller(lk)
+    first, release = await _hold_the_write_lock(ad, lk)
+    send = asyncio.create_task(c.send("resume", wait=False))
+    await asyncio.sleep(0.05)
+    enabled[0] = False
+    release.set()
+    out = await send
+    await first
+    assert out["sent"] is False and "Bluetooth was switched off" in out["error"], out
+    assert _topics(ad) == ["get_map"] and c.start_out is None
