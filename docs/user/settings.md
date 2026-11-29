@@ -37,6 +37,9 @@ together with the password you choose. The code is printed in the panel's log (`
 someone else on your network cannot claim the panel before you do. Sessions last 30 days.
 
 - **Change password** (Settings → Access) signs out every other browser.
+- **Who is signed in** (Settings → Access) lists the live sessions grouped by person, with a **Sign out** button
+  for each. It ends only that person's sessions; everyone else stays signed in. It shows names and times, never the
+  session itself.
 - **API tokens** are for programs, such as a Home Assistant integration or a script. They send
   `Authorization: Bearer <token>`. A token can read, and can ask for robot commands while control is on, under the
   strictest checks: anything unknown blocks a start or resume, and it cannot override. It cannot change settings,
@@ -107,7 +110,17 @@ Settings page, so nobody who is signed in can widen who may sign in:
 - **Open it at `PANEL_URL`.** Signing in from another address (an IP, another name) first moves you to `PANEL_URL`,
   because that is where the provider sends you back.
 - **Sessions** are the same 30-day sessions the password gives. Signing out ends the panel's session, not the
-  provider's. The event log names who signed in, and anyone turned away.
+  provider's. The panel does not ask the provider again after sign-in, so **someone you remove from an allowed
+  group keeps their access until their session runs out, up to 30 days after they signed in.** To end it now, use
+  **Sign out** next to their name under Settings → Access → Who is signed in (or **Sign out everywhere**, which
+  signs out everyone). The event log names who signed in, and anyone turned away.
+- **A provider that rotates its signing key.** If the provider's key has no key ID (`kid`) and it rotates the key, the
+  panel notices a signature that no longer checks, re-reads the provider's keys and tries once more, so sign-in keeps
+  working. It does this at most once every 30 seconds.
+- **A provider that is down.** The panel reads the provider's configuration when someone starts a sign-in. If that
+  fails, it remembers the failure for 5 seconds and answers further attempts from memory (the sign-in page says the
+  provider is unavailable); the next attempt after that asks again, so sign-in works again soon after the provider
+  does.
 - **Locked out because the provider is down or wrong?** This can only happen once you turned the password off.
   Remove `PANEL_PASSWORD=off` from the panel's environment (or set it to anything else) and restart the panel: the
   password form is back, and your old password works again. If you never set one, the panel's log

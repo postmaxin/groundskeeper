@@ -249,10 +249,76 @@ def test_a_rotated_signing_key_is_fetched_once_more(panel):
     assert p.idp.jwks_reads == reads + 1
 
 
+def test_a_provider_that_is_down_is_asked_once_per_interval_not_once_per_start(panel, monkeypatch):
+    p = panel()
+    asked = []
+
+    def down(request):
+        asked.append(str(request.url))
+        raise httpx.ConnectError("provider is down")
+    main.app.state.oidc._http = httpx.AsyncClient(transport=httpx.MockTransport(down))
+    now = [time.time()]
+    monkeypatch.setattr(oidc.time, "time", lambda: now[0])
+    for _ in range(5):
+        r = p.c.get("/api/auth/oidc/start", follow_redirects=False)
+        assert refused(r) == "unavailable"
+    assert len(asked) == 1
+    now[0] += oidc.DISCOVERY_FAIL_S + 1                               # the interval is over: ask again
+    p.c.get("/api/auth/oidc/start", follow_redirects=False)
+    assert len(asked) == 2
+    main.app.state.oidc._http = httpx.AsyncClient(transport=httpx.MockTransport(p.idp.handle))
+    now[0] += oidc.DISCOVERY_FAIL_S + 1                               # the provider is back: sign-in works again
+    assert sign_in(p).status_code == 303 and signed_in(p)
+
+
+def test_a_discovery_with_an_unparseable_endpoint_is_a_provider_error_and_is_remembered(panel):
+    p = panel()
+    asked = []
+
+    def broken(request):
+        asked.append(1)
+        return httpx.Response(200, json={**p.idp.config(), "jwks_uri": "https://["})
+    main.app.state.oidc._http = httpx.AsyncClient(transport=httpx.MockTransport(broken))
+    for _ in range(3):
+        assert refused(p.c.get("/api/auth/oidc/start", follow_redirects=False)) == "provider"
+    assert len(asked) == 1
+
+
 def test_a_provider_that_names_no_key_id_works_with_its_one_key(panel):
     p = panel()
     p.idp.published, p.idp.kid = [(p.idp.key, None)], None
     assert sign_in(p).headers["location"] == "/" and signed_in(p)
+
+
+def test_a_rotated_key_without_a_key_id_signs_in_on_the_first_try(panel):
+    p = panel()
+    p.idp.published, p.idp.kid = [(p.idp.key, None)], None
+    assert sign_in(p).headers["location"] == "/" and signed_in(p)
+    reads = p.idp.jwks_reads
+    p.c.cookies.clear()
+    new = _rsa()
+    p.idp.published, p.idp.key = [(new, None)], new
+    assert sign_in(p).headers["location"] == "/" and signed_in(p)
+    assert p.idp.jwks_reads == reads + 1
+
+
+def test_a_kid_less_token_that_keeps_failing_makes_one_refetch_not_a_loop(panel, monkeypatch):
+    p = panel()
+    p.idp.published, p.idp.kid = [(p.idp.key, None)], None
+    sign_in(p)
+    reads = p.idp.jwks_reads
+    now = [time.time()]
+    monkeypatch.setattr(oidc.time, "time", lambda: now[0])
+    p.idp.sign_with = (_rsa(), None, "RS256")                         # a key the provider never publishes
+    for _ in range(4):
+        p.c.cookies.clear()
+        assert refused(sign_in(p)) == "token"
+    assert p.idp.jwks_reads == reads + 1                              # one refetch for four bad tokens
+    now[0] += oidc.KIDLESS_REFETCH_S + 1
+    p.c.cookies.clear()
+    assert refused(sign_in(p)) == "token"
+    assert p.idp.jwks_reads == reads + 2
+    assert not signed_in(p)
 
 
 def test_a_verified_email_in_an_allowed_domain_is_let_in(panel):
@@ -603,3 +669,113 @@ def test_the_sign_in_page_has_a_fixed_sentence_for_every_code_and_nothing_else()
 def test_signing_out_does_not_bounce_straight_back_in():
     assert 'location.href = "/login.html?signed_out=1"' in (WEB / "settings.js").read_text(encoding="utf-8")
     assert '!params.has("signed_out")' in (WEB / "login.js").read_text(encoding="utf-8")
+
+
+# -- ending one person's sessions ------------------------------------------------------------------------------------
+
+def _other(p, name, sub):
+    """A session for someone else, in a client of its own."""
+    token = p.auth.new_session("other browser", user=name, sub=sub)
+    c = TestClient(main.app, base_url=PANEL)
+    c.cookies.set(auth.COOKIE, token)
+    return c
+
+
+def _id(p, name):
+    return next(x["id"] for x in p.c.get("/api/auth/people").json()["people"] if x["name"] == name)
+
+
+def test_ending_one_person_s_sessions_leaves_the_others(panel):
+    p = panel()
+    assert sign_in(p).headers["location"] == "/"                      # the caller
+    ann, ann2, bob = _other(p, "Ann", "sub-ann"), _other(p, "Ann", "sub-ann"), _other(p, "Bob", "sub-bob")
+    people = p.c.get("/api/auth/people").json()["people"]
+    assert len(people) == 3 and next(x for x in people if x["name"] == "Ann")["sessions"] == 2
+    r = p.c.post("/api/auth/signout_person", json={"person": _id(p, "Ann")})
+    assert r.status_code == 200 and r.json()["ended"] == 2
+    assert not signed_in(SimpleNamespace(c=ann)) and not signed_in(SimpleNamespace(c=ann2))
+    assert signed_in(SimpleNamespace(c=bob)) and signed_in(p)         # Bob and the caller survive
+    assert p.c.post("/api/auth/signout_person", json={"person": "0" * 16}).status_code == 404   # nothing left
+
+
+def test_ending_your_own_sessions_clears_your_cookie(panel):
+    p = panel()
+    sign_in(p)
+    mine = next(x for x in p.c.get("/api/auth/people").json()["people"] if x["you"])
+    r = p.c.post("/api/auth/signout_person", json={"person": mine["id"]})
+    assert r.status_code == 200 and auth.COOKIE in r.headers["set-cookie"]
+    assert not signed_in(p)
+
+
+def test_the_session_routes_need_a_signed_in_person(panel):
+    p = panel()
+    sign_in(p)
+    ann = _other(p, "Ann", "sub-ann")
+    ann_id = _id(p, "Ann")
+    anon = TestClient(main.app, base_url=PANEL)
+    assert anon.get("/api/auth/people").status_code == 401
+    assert anon.post("/api/auth/signout_person", json={"person": ann_id}).status_code == 401
+    made = p.c.post("/api/auth/tokens", json={"name": "script"}).json()
+    bot = TestClient(main.app, base_url=PANEL, headers={"Authorization": f"Bearer {made['token']}"})
+    assert bot.get("/api/auth/people").status_code == 403             # an API token may not even look
+    assert bot.post("/api/auth/signout_person", json={"person": ann_id}).status_code == 403
+    assert signed_in(SimpleNamespace(c=ann))                          # none of it ended anything
+
+
+def test_a_cross_site_request_cannot_end_a_session(panel):
+    p = panel()
+    sign_in(p)
+    ann = _other(p, "Ann", "sub-ann")
+    r = p.c.post("/api/auth/signout_person", json={"person": _id(p, "Ann")}, headers={"Origin": "https://evil.example"})
+    assert r.status_code == 403 and signed_in(SimpleNamespace(c=ann))
+
+
+@pytest.mark.parametrize("body", [{}, {"person": None}, {"person": 5}, {"person": ["password"]}, {"person": "nobody"}])
+def test_a_bad_person_ends_nothing(panel, body):
+    p = panel()
+    sign_in(p)
+    assert p.c.post("/api/auth/signout_person", json=body).status_code == 404 and signed_in(p)
+
+
+def test_the_session_list_never_holds_a_token_hash_or_the_provider_id(panel):
+    p = panel()
+    sign_in(p)
+    token = p.auth.new_session("x", user="Ann", sub="sub-ann-secret-id")
+    r = p.c.get("/api/auth/people")
+    for secret in (token, auth._sha(token), "sub-ann-secret-id", *p.store.setting("auth_sessions")):
+        assert secret not in r.text
+    assert set(r.json()["people"][0]) == {"id", "name", "password", "sessions", "since", "seen", "expires", "you"}
+
+
+def test_password_sessions_are_one_group_and_expired_ones_are_not_listed(panel):
+    p = panel()
+    p.auth.set_password("correct horse")
+    p.c.post("/api/auth/login", json={"password": "correct horse"})
+    old = p.auth.new_session("old", user="Gone", sub="sub-gone")
+    s = p.store.setting("auth_sessions")
+    s[auth._sha(old)]["created"] -= (auth.SESSION_DAYS + 1) * 86400
+    p.store.set_setting("auth_sessions", s)
+    people = p.c.get("/api/auth/people").json()["people"]
+    assert [x["id"] for x in people] == ["password"] and people[0]["you"]
+
+
+def test_two_subjects_that_share_their_first_120_characters_are_two_people(panel):
+    p = panel()
+    sign_in(p)
+    a, b = "x" * 120 + "-one", "x" * 120 + "-two"
+    one, two = _other(p, "One", a), _other(p, "Two", b)
+    ids = {x["name"]: x["id"] for x in p.c.get("/api/auth/people").json()["people"]}
+    assert ids["One"] != ids["Two"]
+    assert p.c.post("/api/auth/signout_person", json={"person": ids["One"]}).json()["ended"] == 1
+    assert not signed_in(SimpleNamespace(c=one)) and signed_in(SimpleNamespace(c=two))
+
+
+def test_a_long_subject_from_the_provider_is_told_apart_through_the_real_callback(panel):
+    a, b = "x" * 120 + "-one", "x" * 120 + "-two"
+    p = panel()
+    sign_in(p)
+    for sub in (a, b):
+        p.idp.claims = {"sub": sub}
+        assert sign_in(p).headers["location"] == "/"
+    stored = [s for s in p.store.setting("auth_sessions").values() if s.get("sub", "").startswith("xxx")]
+    assert len(stored) == 2 and len({s["pid"] for s in stored}) == 2 and all(len(s["sub"]) == 120 for s in stored)

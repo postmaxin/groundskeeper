@@ -20,7 +20,7 @@ People can also sign in through an OpenID Connect provider (app/oidc.py); that g
 `PANEL_PASSWORD=off` then turns the password off: no password sign-in, no first-run setup code, no password change.
 
 Stored in the settings table: `auth` {scrypt hash, salt, set}, `auth_sessions` {sha256(session): {created, seen,
-agent, user and sub (OIDC sign-ins)}}, `api_tokens` [{id, name, sha256, hint, created, used}] and
+agent, user, sub and pid (OIDC sign-ins)}}, `api_tokens` [{id, name, sha256, hint, created, used}] and
 `api_tokens_metrics` (same rows: the metrics-only tokens). Only hashes; a session or token is shown once."""
 import hashlib
 import hmac
@@ -176,6 +176,7 @@ class Auth:
             live[_sha(token)]["user"] = user[:60]
         if sub:
             live[_sha(token)]["sub"] = sub[:120]
+            live[_sha(token)]["pid"] = _sha("sub:" + sub)[:16]       # from the whole subject: it may be 255 long
         self.store.set_setting("auth_sessions", live)
         return token
 
@@ -192,6 +193,15 @@ class Auth:
             self.store.set_setting("auth_sessions", sessions)
         return True
 
+    def session_who(self, token: str | None) -> tuple[str, str]:
+        """Who a live session is, for the Events list: (a key that is the same person's every time, a name to show).
+        An OIDC session has the provider's `sub` and display name; a password session has no name, so it is the one
+        shared sign-in. With sign-in off there is no session: the same shared label."""
+        s = self._sessions().get(_sha(token)) if isinstance(token, str) and token else None
+        if s and s.get("sub"):
+            return "sub:" + s["sub"], s.get("user") or "a signed-in account"
+        return "password", "someone signed in with the password"
+
     def end_session(self, token: str | None) -> None:
         sessions = self._sessions()
         if token and sessions.pop(_sha(token), None) is not None:
@@ -199,6 +209,50 @@ class Auth:
 
     def end_all_sessions(self) -> None:
         self.store.set_setting("auth_sessions", {})
+
+    @staticmethod
+    def person_id(session: dict) -> str:
+        """A non-secret handle for whose session this is: a hash of the provider's `sub`, or "password" for the
+        password's sessions (they have no name). It is not derived from the session token."""
+        if session.get("pid"):
+            return session["pid"]
+        sub = session.get("sub")                  # a session from before `pid` was kept
+        return _sha("sub:" + sub)[:16] if sub else "password"
+
+    def people(self, current: str | None = None) -> list[dict]:
+        """Live sessions grouped by person, for Settings. Never the tokens or their hashes: a person's id, name,
+        how many sessions, when they first signed in and were last seen, and when the last of them runs out.
+        `current` is the caller's own session token, to mark which person they are."""
+        now = time.time()
+        mine = _sha(current) if isinstance(current, str) else None
+        out: dict[str, dict] = {}
+        for key, s in self._sessions().items():
+            if now - s.get("created", 0) >= SESSION_DAYS * 86400:
+                continue
+            pid = self.person_id(s)
+            p = out.setdefault(pid, {"id": pid, "name": "", "password": pid == "password", "sessions": 0,
+                                     "since": s.get("created", 0), "seen": 0, "expires": 0, "you": False,
+                                     "_named": 0})
+            p["sessions"] += 1
+            p["since"] = min(p["since"], s.get("created", 0))
+            p["seen"] = max(p["seen"], s.get("seen", 0))
+            p["expires"] = max(p["expires"], s.get("created", 0) + SESSION_DAYS * 86400)
+            p["you"] = p["you"] or key == mine
+            if s.get("user") and s.get("created", 0) >= p["_named"]:       # the newest name the account gave
+                p["name"], p["_named"] = s["user"], s.get("created", 0)
+        for p in out.values():
+            del p["_named"]
+        return sorted(out.values(), key=lambda p: -p["seen"])
+
+    def end_person_sessions(self, person: str) -> int:
+        """End every session of one person (see `person_id`); others are left alone. Returns how many ended."""
+        sessions = self._sessions()
+        gone = [k for k, s in sessions.items() if self.person_id(s) == person]
+        for k in gone:
+            del sessions[k]
+        if gone:
+            self.store.set_setting("auth_sessions", sessions)
+        return len(gone)
 
     # -- API tokens --------------------------------------------------------------------------------------------------
     # Full tokens live in `api_tokens`, exactly as before scopes. Metrics-only tokens live in `api_tokens_metrics`, a

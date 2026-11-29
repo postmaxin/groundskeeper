@@ -7,6 +7,13 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ### Fixed
 
+- **OIDC sign-in survives a key rotation at a provider that publishes keys without a `kid`** (#13). When the ID
+  token's signature fails and it names no key, the panel now re-reads the provider's keys once (at most every 30
+  seconds) and tries again, instead of refusing everyone until the hourly refresh.
+
+- **An installed copy (pip / uv) now has its bundled catalog, web UI and Help pages** (#9). The wheel carries them
+  under `app/_data/`; `PANEL_DATA_ROOT` can point at another copy. Checkouts and the container are unchanged.
+
 - **Signing in to another Yarbo account can no longer change the robot's serial in the middle of a map or settings
   write** (#66). The check that drops a serial the new account doesn't list now waits until the write has finished,
   as it already did while a run is open.
@@ -19,8 +26,19 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 - **Behind a TLS proxy, send `X-Forwarded-Proto: https`** (#14). Without it the password sign-in cookie isn't
   Secure. The reverse-proxy note in Settings help and `.env.example` now say so, and a test pins the behaviour.
 
+- **OIDC sign-in no longer asks a provider that is down on every attempt** (#11). A failed read of the provider's
+  configuration is remembered for 5 seconds, so a burst of sign-in starts during an outage makes one outbound request
+  instead of one each.
+
 ### Added
 
+- **End one person's sessions** (part of #10): Settings → Access lists who is signed in, grouped by person, with a
+  button that signs that person out and leaves everyone else in. Someone removed from the allowed group at the
+  identity provider keeps their session for up to 30 days unless you do this; the docs now say so.
+
+- **Events note who opened the robot video** (#31): *robot video: front camera opened by …*, at most once per person
+  per camera per 10 minutes. It names the account when you sign in with OIDC; with the password it says someone
+  signed in with the password. No token, key, address or serial is in it.
 - **An optional Bluetooth route behind the panel's one doorway** (part of #73): off by default (`ble_enabled`) and
   with no Bluetooth driver yet, so nothing changes for anyone. It is only a second path for run commands and reads
   when the cloud is down; map writes, `cmd_vel` and the camera keep-awake never use it. See ADR 0012.

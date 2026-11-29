@@ -48,12 +48,13 @@ from .imagery.catalog import custom_entry
 from .imagery.discover import discover
 from . import mcp_server
 from .ops import Ops
+from .paths import ROOT
 from .recorder import Recorder
 from .runtime import GROUPS, Runtime, found_sn
 from .store import Store
 
 log = logging.getLogger("yarbo_panel")
-WEB = Path(__file__).resolve().parent.parent / "web"
+WEB = ROOT / "web"
 
 
 def _ui_version() -> str:
@@ -321,7 +322,7 @@ async def auth_oidc_callback(request: Request):
             a.store.event("auth", f"an account at {o.settings.name} that is not allowed tried to sign in "
                                   f"(subject {exc.sub}; it calls itself {exc.user!r})")
         return _back_to_sign_in(exc.code, exc.spent)
-    token = a.new_session(request.headers.get("user-agent", ""), user=who["user"], sub=who["sub"])
+    token = a.new_session(request.headers.get("user-agent", ""), user=who["user"], sub=who["subject"])
     a.store.event("auth", f"{who['user']} signed in with {o.settings.name} (subject {who['sub']})")
     resp = _set_session(RedirectResponse(who["next"], status_code=303), request, token, o.settings.panel)
     resp.delete_cookie(oidc_mod.COOKIE, path=oidc_mod.COOKIE_PATH)
@@ -372,6 +373,29 @@ async def auth_signout_all(request: Request):
     _auth(request).store.event("auth", "every session was signed out")
     resp = JSONResponse({"ok": True})
     resp.delete_cookie(auth_mod.COOKIE, path="/")
+    return resp
+
+
+@app.get("/api/auth/people")
+async def auth_people(request: Request):
+    """Who has a live session, grouped by person: no session tokens, hashes or provider ids, only a person's id."""
+    _person(request)
+    return {"people": _auth(request).people(request.cookies.get(auth_mod.COOKIE)),
+            "session_days": auth_mod.SESSION_DAYS}
+
+
+@app.post("/api/auth/signout_person")
+async def auth_signout_person(request: Request, body: dict = Body(...)):
+    """End one person's sessions (someone removed from the allowed group, a lost phone); everyone else stays in."""
+    _person(request)
+    a = _auth(request)
+    person = body.get("person")
+    if not isinstance(person, str) or not (n := a.end_person_sessions(person)):
+        raise HTTPException(404, "no such person has a session")
+    a.store.event("auth", f"{n} session(s) of one person were signed out")
+    resp = JSONResponse({"ok": True, "ended": n, "people": a.people(request.cookies.get(auth_mod.COOKIE))})
+    if not a.session_ok(request.cookies.get(auth_mod.COOKIE)):             # the caller ended their own
+        resp.delete_cookie(auth_mod.COOKIE, path="/")
     return resp
 
 
@@ -1694,13 +1718,31 @@ async def put_setting(request: Request, key: str, value: Any = Body(None)):
     raise HTTPException(404, f"unknown setting {key!r}")
 
 
+_VIDEO_OPENED_EVERY_S = 600          # one "who opened the robot video" event per person per camera per 10 minutes
+_video_opened: dict[tuple[str, str], float] = {}
+
+
+def _note_video_opened(request: Request, camera: str) -> None:
+    """Record that a person opened a robot camera, at most once per person per camera per 10 minutes (§13). Only the
+    person and the camera's shown name go in: never the token, key, salt, channel, uid, address or serial."""
+    key, name = _auth(request).session_who(request.cookies.get(auth_mod.COOKIE))
+    now = time.monotonic()
+    for k in [k for k, t in _video_opened.items() if now - t >= _VIDEO_OPENED_EVERY_S]:
+        del _video_opened[k]
+    if (key, camera) in _video_opened:
+        return
+    _video_opened[(key, camera)] = now
+    rec(request).store.event("robot_video_opened", f"robot video: {camera} camera opened by {name}")
+
+
 # -- robot video (§13) -----------------------------------------------------------------------------------------
 @app.post("/api/video/token")
 async def video_token(request: Request, body: dict = Body(...)):
     """Join details for one robot camera: Agora App ID, channel, token, the viewer's uid, and the stream's key and salt.
     People only: an API token is refused here and in the sign-in middleware (not in TOKEN_WRITES), and the MCP server
     has no route to it. Off until robot_video_enabled is on. The only log line says a token was fetched for a camera
-    (never the token, key, salt, channel, uid or address); no event is recorded (§13)."""
+    (never the token, key, salt, channel, uid or address). A successful fetch also records who opened which camera,
+    at most once per person per camera per 10 minutes (`_note_video_opened`, §13)."""
     _person(request)
     r = rec(request)
     if not r.store.setting("robot_video_enabled", SETTINGS_DEFAULTS["robot_video_enabled"]):
@@ -1725,6 +1767,7 @@ async def video_token(request: Request, body: dict = Body(...)):
     finally:
         if own:
             await http.aclose()
+    _note_video_opened(request, camera)
     return JSONResponse({"app_id": tok.app_id, "channel": tok.channel, "token": tok.token, "uid": tok.uid,
                          "key": tok.key, "salt": tok.salt}, headers={"Cache-Control": "no-store"})
 
