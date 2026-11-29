@@ -5,6 +5,11 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ## Unreleased
 
+### Fixed
+
+- **An installed copy (pip / uv) now has its bundled catalog, web UI and Help pages** (#9). The wheel carries them
+  under `app/_data/`; `PANEL_DATA_ROOT` can point at another copy. Checkouts and the container are unchanged.
+
 ### Added
 
 - **An optional Bluetooth route behind the panel's one doorway** (part of #73): off by default (`ble_enabled`) and
