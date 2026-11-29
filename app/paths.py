@@ -1,0 +1,17 @@
+"""Where the panel's bundled files (catalog/, web/, docs/user/, CHANGELOG.md) live, found one way for every module (#9).
+
+In a checkout or the container they sit beside app/. A wheel carries the same layout under app/_data/ (pyproject.toml
+force-include), so an installed copy is whole too. PANEL_DATA_ROOT points at a folder with that layout instead."""
+import os
+from pathlib import Path
+
+
+def data_root() -> Path:
+    env = os.environ.get("PANEL_DATA_ROOT", "").strip()
+    if env:
+        return Path(env)
+    bundled = Path(__file__).resolve().parent / "_data"   # only a built wheel has this
+    return bundled if bundled.is_dir() else Path(__file__).resolve().parent.parent
+
+
+ROOT = data_root()

@@ -48,12 +48,13 @@ from .imagery.catalog import custom_entry
 from .imagery.discover import discover
 from . import mcp_server
 from .ops import Ops
+from .paths import ROOT
 from .recorder import Recorder
 from .runtime import GROUPS, Runtime, found_sn
 from .store import Store
 
 log = logging.getLogger("yarbo_panel")
-WEB = Path(__file__).resolve().parent.parent / "web"
+WEB = ROOT / "web"
 
 
 def _ui_version() -> str:

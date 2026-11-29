@@ -7,6 +7,9 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ### Fixed
 
+- **An installed copy (pip / uv) now has its bundled catalog, web UI and Help pages** (#9). The wheel carries them
+  under `app/_data/`; `PANEL_DATA_ROOT` can point at another copy. Checkouts and the container are unchanged.
+
 - **Signing in to another Yarbo account can no longer change the robot's serial in the middle of a map or settings
   write** (#66). The check that drops a serial the new account doesn't list now waits until the write has finished,
   as it already did while a run is open.

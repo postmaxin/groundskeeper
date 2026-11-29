@@ -15,12 +15,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import coverage as cov
+from ..paths import ROOT
 from .common import ImageryError
 from .kinds import ALIASES, REGISTRY
 
 log = logging.getLogger(__name__)
 
-CATALOG_DIR = Path(__file__).resolve().parents[2] / "catalog"
+CATALOG_DIR = ROOT / "catalog"
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{2,40}$")
 REF_RE = re.compile(r"^[a-z0-9_]{2,40}$")
 COMMON = ("$schema", "id", "name", "provider", "country", "region", "homepage", "kind", "url", "native_m", "vintage",
