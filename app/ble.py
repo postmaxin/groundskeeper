@@ -83,6 +83,11 @@ def allowed(cmd: str) -> bool:
     return cmd in READ_ONLY_COMMANDS or cmd in control.CATALOGUE
 
 
+class BleBusy(ConnectionError):
+    """A run command found the BLE link busy with another message after its checks: refused, not queued, so it never
+    goes on checks made before a wait. Nothing was written."""
+
+
 class BleTransport:
     takes_commands = True
 
@@ -153,12 +158,13 @@ class BleTransport:
             finally:
                 self._slot_owner = None
 
-    async def publish(self, cmd: str, payload: dict, recheck=None) -> None:
+    async def publish(self, cmd: str, payload: dict, recheck=None, no_wait: bool = False) -> None:
         """Only app.link.RobotLink calls this, after its checks. Raises ConnectionError when the message did not all go;
         it is never sent again (the link does not retry or fall back to the cloud). Awaited on the caller's loop.
         `recheck`: called once the write lock is held and before the first chunk, because a send can wait here behind
         another one and what the caller decided before may no longer hold. Whatever it raises refuses the send with
-        nothing written (an error inside it refuses too: fail closed)."""
+        nothing written (an error inside it refuses too: fail closed). `no_wait` (run commands): never wait for the
+        lock; unless this task holds the slot, a busy link refuses the send (BleBusy)."""
         if not allowed(cmd):
             raise ConnectionError(f"BLE does not carry {cmd}")
         if not self.connected:
@@ -170,6 +176,8 @@ class BleTransport:
             raise ConnectionError(f"BLE could not frame {cmd}: {exc}") from exc
         task = asyncio.current_task()
         held = task is not None and self._slot_owner is task      # this task already holds the lock (slot())
+        if no_wait and not held and self._wlock.locked():
+            raise BleBusy(f"BLE is busy with another message; {cmd} was not sent")
         async with contextlib.nullcontext() if held else self._wlock:
             if not self.connected:       # re-checked: a send queued behind one that timed out must not follow it
                 raise ConnectionError(f"BLE is {self.state}")

@@ -20,7 +20,7 @@ import random
 import time
 
 from . import why
-from .ble import DeliveryUncertain
+from .ble import BleBusy, DeliveryUncertain
 from .link import NoRoute
 
 log = logging.getLogger(__name__)
@@ -449,14 +449,17 @@ class Controller:
         if cmd in ("start_plan", "resume") and self.writing():
             raise Refused("a write to the robot is in progress")
 
-    def _cancelled_send(self, cmd: str, args: dict, actor: str, fut) -> None:
+    def _cancelled_send(self, cmd: str, args: dict, actor: str, fut, payload=None, checks=None,
+                        started: float | None = None) -> None:
         """The send's task was cancelled while the command was going out (a shutdown, say). On BLE part or all of it
         may be out, so it is audited like an uncertain delivery, and a person's command still counts as a takeover."""
         if actor != "guard" and cmd not in RUN_NEUTRAL:
             self.last_human_cmd_at = time.time()
         fut.cancel()
         result = {"sent": False, "cmd": cmd, "error": "cancelled while sending; it may or may not have been delivered",
-                  "uncertain": True}
+                  "uncertain": True, "payload": payload, "checks": checks}
+        if started is not None:
+            result["latency_ms"] = round((time.time() - started) * 1000)
         try:
             self.store.log_control(actor, "unknown", cmd, json.dumps(args), result)
         except Exception:
@@ -473,7 +476,7 @@ class Controller:
         # The BLE send slot is taken before anything is decided: the context, the checks and the start's hold are
         # all made after any wait for another BLE message, with no await between them and the send but the write.
         slot = getattr(self.link, "send_slot", None)
-        async with self._lock, (slot() if slot else contextlib.nullcontext()):
+        async with self._lock, (slot(cmd) if slot else contextlib.nullcontext()):
             try:
                 if cmd in HARD_BLOCKED:
                     raise Refused(f"{cmd} is permanently blocked")
@@ -506,9 +509,9 @@ class Controller:
                     # behind another send, and Control or a write can change meanwhile.
                     route = await self.link.acommand(cmd, payload, recheck=lambda: self._last_word(cmd))
                 except asyncio.CancelledError:
-                    self._cancelled_send(cmd, args, actor, fut)
+                    self._cancelled_send(cmd, args, actor, fut, payload=payload, checks=checks, started=started)
                     raise
-                except (Refused, NoRoute):
+                except (Refused, NoRoute, BleBusy):
                     fut.cancel()
                     if mine is not None and self.start_out is mine:
                         self.start_out = None     # refused, or no route, before anything went: no start to wait for

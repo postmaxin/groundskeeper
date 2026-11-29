@@ -119,14 +119,18 @@ class RobotLink:
         caller's last word, asked again right before anything goes out on either route (see BleTransport.publish):
         whatever it raises refuses the command with nothing sent."""
         self._command_checks(cmd, payload)
-        return await self._asend(cmd, payload, recheck=recheck)
+        return await self._asend(cmd, payload, recheck=recheck, no_wait=True)
 
-    def send_slot(self):
-        """For Controller.send: hold the BLE write lock (when there is a BLE transport) while it decides and sends, so a
-        send queued behind another BLE message never goes on checks made before it waited. Nothing to hold without
-        BLE: the cloud's publish never waits."""
+    def send_slot(self, cmd: str):
+        """For Controller.send: when BLE is the route this command would take now, hold its write lock while the
+        Controller decides and sends, so a send queued behind another BLE message never goes on checks made before it
+        waited. Nothing is held when the cloud would carry it (its publish never waits), so a pause is never held up
+        by a BLE read. If the route changes to BLE after this, the send does not wait for the lock (acommand: no_wait)."""
         b = self.ble
-        return b.slot() if b is not None and hasattr(b, "slot") else contextlib.nullcontext()
+        route, _ = self._pick(cmd, ble=True)
+        if route == ROUTE_BLE and b is not None and hasattr(b, "slot"):
+            return b.slot()
+        return contextlib.nullcontext()
 
     def write_command(self, cmd: str, payload: dict, route: str | None = None) -> str:
         """A captured write (MapWriter only). Returns the route it went. `route` is the write's route so far (MapWriter
@@ -160,7 +164,7 @@ class RobotLink:
             raise
         return self._sent(cmd, route, reading)
 
-    async def _asend(self, cmd: str, payload: dict, reading: bool = False, recheck=None) -> str:
+    async def _asend(self, cmd: str, payload: dict, reading: bool = False, recheck=None, no_wait: bool = False) -> str:
         route, transport, undo = self._begin(cmd, reading, False, ble=True)
 
         def last_word() -> None:
@@ -171,7 +175,7 @@ class RobotLink:
 
         try:
             if route == ROUTE_BLE:
-                await transport.publish(cmd, payload, recheck=last_word)   # awaited on this loop
+                await transport.publish(cmd, payload, recheck=last_word, no_wait=no_wait)   # awaited on this loop
             else:
                 last_word()                              # no await from here to the publish, which never blocks
                 transport.publish(cmd, payload)

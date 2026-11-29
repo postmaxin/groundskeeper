@@ -338,8 +338,12 @@ async def test_sends_do_not_interleave_their_chunks(rig):
         await real(data)
 
     ad.write = slow
-    await asyncio.gather(lk.acommand("start_plan", {"id": 1, "note": "a" * 60}),
-                         lk.aread("get_map", {"note": "b" * 60}), lk.acommand("pause", {}))
+    async def as_controller(cmd, payload):                  # the Controller takes the slot before a command
+        async with lk.send_slot(cmd):
+            return await lk.acommand(cmd, payload)
+
+    await asyncio.gather(as_controller("start_plan", {"id": 1, "note": "a" * 60}),
+                         lk.aread("get_map", {"note": "b" * 60}), as_controller("pause", {}))
     # each message arrives whole: the scripted robot's reassembler would drop a torn one
     assert sorted(t for t, _ in ad.sent_topics()) == ["get_map", "pause", "start_plan"]
 
@@ -561,21 +565,30 @@ async def test_control_switched_off_while_a_ble_send_waits_for_the_lock_refuses_
 
 
 @arun
-async def test_bluetooth_switched_off_while_a_send_waits_refuses_it_and_does_not_move_it_to_the_cloud(rig):
+async def test_a_command_without_the_slot_never_waits_behind_a_ble_message(rig):
+    """Only a Controller holding the slot may wait for the link: a command that finds it busy after its checks is
+    refused at once with nothing written, and is not moved to the cloud."""
     lk, cl, ad, got, marked = await rig(cloud="connected")
-    enabled = [True]
-    lk.ble_enabled = lambda: enabled[0]
-    cl.state, cl.connected = "signed out", False     # BLE is the only route when the send starts
+    cl.state, cl.connected = "signed out", False     # BLE is the only route
     first, release = await _hold_the_write_lock(ad, lk)
-    send = asyncio.create_task(lk.acommand("pause", {}))
-    await asyncio.sleep(0.05)
-    enabled[0] = False
-    cl.state, cl.connected = "connected", True       # the cloud comes back too: still no second route for this send
+    with pytest.raises(ble.BleBusy):
+        await lk.acommand("pause", {})
     release.set()
-    with pytest.raises(NoRoute, match="Bluetooth was switched off"):
-        await send
     await first
-    assert _topics(ad) == ["get_map"] and cl.sent == []
+    assert _topics(ad) == ["get_map"] and cl.sent == [] and lk.ble_up() is True
+
+
+@arun
+async def test_the_slot_is_taken_only_when_ble_is_the_route(rig):
+    """A pause the cloud can carry is never held up by a BLE read (Copilot on #78)."""
+    lk, cl, ad, *_ = await rig()                     # cloud down: the read goes by BLE and holds its lock
+    first, release = await _hold_the_write_lock(ad, lk)
+    cl.state, cl.connected = "connected", True       # the cloud comes up while that read is in flight
+    async with lk.send_slot("pause"):                # cloud up: nothing to wait for
+        assert await asyncio.wait_for(lk.acommand("pause", {}), 1) == "cloud"
+    release.set()
+    await first
+    assert cl.sent == ["pause"]
 
 
 @arun
@@ -627,6 +640,8 @@ async def test_a_send_cancelled_mid_write_is_audited_and_still_counts_as_a_perso
     rows = store.control_log(10)
     assert len(rows) == 1 and rows[0]["cmd"] == "pause", rows       # a cancelled send still leaves its audit row
     assert "uncertain" in str(rows[0]["result"]) and "may or may not have been delivered" in str(rows[0]["result"])
+    res = rows[0]["result"] if isinstance(rows[0]["result"], dict) else json.loads(rows[0]["result"])
+    assert res["payload"] == {} and res["checks"] and "latency_ms" in res     # the row is as complete as any other
 
 
 @arun
