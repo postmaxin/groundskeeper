@@ -153,7 +153,7 @@ async function settingsData() {
     getJSON("/api/about").catch(() => null), getJSON("/api/conditions").catch(() => null),
     getJSON("/api/setup/status").catch(() => null),
     Promise.all([getJSON("/api/auth/status"), getJSON("/api/auth/tokens"), getJSON("/api/auth/people").catch(() => null)])
-      .then(([a, t, pe]) => ({ ...a, tokens: t.tokens, people: pe ? pe.people : [], session_days: pe ? pe.session_days : 30 })).catch(() => null)]);
+      .then(([a, t, pe]) => ({ ...a, tokens: t.tokens, people: pe ? pe.people : null, session_days: pe ? pe.session_days : 30 })).catch(() => null)]);
   return { st, s, cams, imgs, imv, about, conds, setup, access };
 }
 
@@ -1139,8 +1139,9 @@ function secAccess(d) {
             `keeps the sessions they already have until they run out; sign them out here to end that now.`),
       ...(a.people || []).map((p) => srow(`${p.password ? "Password" : p.name || "Unnamed account"}${p.you ? " (you)" : ""}`,
         `${p.sessions} session${p.sessions === 1 ? "" : "s"} · since ${when(p.since)} · last seen ${when(p.seen)} · latest runs out ${when(p.expires)}`,
-        sbtn("Sign out", () => endPerson(p)))),
-      (a.people || []).length ? null : sfoot("No sessions to show.")),
+        h("button", { type: "button", class: "btn slim", "data-key": `signout-${p.id}`, onclick: () => endPerson(p) }, "Sign out"))),
+      a.people === null ? srow("Could not load the list", "The panel did not answer.", sbtn("Retry", () => renderSettings()))
+        : (a.people || []).length ? null : sfoot("No sessions to show.")),
     scard("API tokens",
       snote(h("span", null, "For programs that call the panel's API, such as a Home Assistant integration or a script: header ",
             mono("Authorization: Bearer <token>"), ". A token can read, and can ask for robot commands while control is on, under the strictest checks: anything unknown blocks a start or resume, and it cannot override. ",

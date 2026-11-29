@@ -20,7 +20,7 @@ People can also sign in through an OpenID Connect provider (app/oidc.py); that g
 `PANEL_PASSWORD=off` then turns the password off: no password sign-in, no first-run setup code, no password change.
 
 Stored in the settings table: `auth` {scrypt hash, salt, set}, `auth_sessions` {sha256(session): {created, seen,
-agent, user and sub (OIDC sign-ins)}}, `api_tokens` [{id, name, sha256, hint, created, used}] and
+agent, user, sub and pid (OIDC sign-ins)}}, `api_tokens` [{id, name, sha256, hint, created, used}] and
 `api_tokens_metrics` (same rows: the metrics-only tokens). Only hashes; a session or token is shown once."""
 import hashlib
 import hmac
@@ -176,6 +176,7 @@ class Auth:
             live[_sha(token)]["user"] = user[:60]
         if sub:
             live[_sha(token)]["sub"] = sub[:120]
+            live[_sha(token)]["pid"] = _sha("sub:" + sub)[:16]       # from the whole subject: it may be 255 long
         self.store.set_setting("auth_sessions", live)
         return token
 
@@ -204,7 +205,9 @@ class Auth:
     def person_id(session: dict) -> str:
         """A non-secret handle for whose session this is: a hash of the provider's `sub`, or "password" for the
         password's sessions (they have no name). It is not derived from the session token."""
-        sub = session.get("sub")
+        if session.get("pid"):
+            return session["pid"]
+        sub = session.get("sub")                  # a session from before `pid` was kept
         return _sha("sub:" + sub)[:16] if sub else "password"
 
     def people(self, current: str | None = None) -> list[dict]:

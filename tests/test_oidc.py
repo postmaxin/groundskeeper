@@ -691,3 +691,14 @@ def test_password_sessions_are_one_group_and_expired_ones_are_not_listed(panel):
     p.store.set_setting("auth_sessions", s)
     people = p.c.get("/api/auth/people").json()["people"]
     assert [x["id"] for x in people] == ["password"] and people[0]["you"]
+
+
+def test_two_subjects_that_share_their_first_120_characters_are_two_people(panel):
+    p = panel()
+    sign_in(p)
+    a, b = "x" * 120 + "-one", "x" * 120 + "-two"
+    one, two = _other(p, "One", a), _other(p, "Two", b)
+    ids = {x["name"]: x["id"] for x in p.c.get("/api/auth/people").json()["people"]}
+    assert ids["One"] != ids["Two"]
+    assert p.c.post("/api/auth/signout_person", json={"person": ids["One"]}).json()["ended"] == 1
+    assert not signed_in(SimpleNamespace(c=one)) and signed_in(SimpleNamespace(c=two))
