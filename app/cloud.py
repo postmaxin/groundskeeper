@@ -44,7 +44,7 @@ class CloudTransport:
         self.sn_source: Callable[[], str | None] | None = None
         # on_forget(sn, stop) -> bool: called on the worker thread (`stop` is its stop event: a stopped worker's
         # answer is stale and must not drop anything); it must drop the serial (set `sn` to None) itself, on the
-        # thread that publishes, and answer True, or answer False to keep it (a write is under way: #94).
+        # thread that publishes, and answer True, or answer False to keep it (a write is under way: #213).
         self.on_forget: Callable[[str, threading.Event], bool] | None = None
         self._check_sn = False           # after a sign-in: is the kept serial on this account?
         self._check_tried_at = 0.0
@@ -282,8 +282,8 @@ class CloudTransport:
 
     def _drop_sn(self, sn: str, stop: threading.Event) -> bool:
         """Forget the kept serial. Without Ops it is just cleared. With Ops the decision and the clearing both happen
-        on the event loop, where the map writer's lock is, so no write can start between them (#94); anything but a
-        clear True answer (no loop, loop closing, no answer in time) keeps the serial."""
+        on the event loop, where the map writer's lock is, so no write can start between them (#213); anything
+        but a clear True answer (no loop, loop closing, no answer in time) keeps the serial."""
         if not self.on_forget:
             self.sn = None
             return True

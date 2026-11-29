@@ -189,7 +189,7 @@ class Ops:
         """Where the kept serial came from, for the cloud's check after a sign-in; None defers the check while the
         robot is mowing (a run is open or its flags say a plan is going): the guards must keep watching it. Also
         deferred while a map or settings write holds the writer's lock: its later steps and its rollback publish to
-        the cloud's current serial, which must not change under it (#66)."""
+        the cloud's current serial, which must not change under it (#213)."""
         if self.rec.run_id or self.rec.plan_active() is True or self.map_writer.lock.locked():
             return None
         return found_sn(self.store).get("from")
@@ -197,9 +197,9 @@ class Ops:
     def _cloud_forgot_sn(self, sn: str, stop: threading.Event) -> bool:
         """From the cloud worker thread: the signed-in account has no robot with serial `sn`. Decided and done on the
         event loop, where the map writer's lock lives: a write that holds it keeps the serial (False, the cloud asks
-        again later), and none can start before the serial is gone, so no write publishes to snowbot/None/... (#94).
-        Also False when the worker was stopped meanwhile (a new sign-in owns the check now). False too when there is
-        no loop to ask or it does not answer: fail closed."""
+        again later), and none can start before the serial is gone, so no write publishes to snowbot/None/...
+        (#213). Also False when the worker was stopped meanwhile (a new sign-in owns the check now), and when
+        there is no loop to ask or it does not answer: fail closed."""
         loop = self._loop
         if loop is None:
             return False
@@ -212,8 +212,10 @@ class Ops:
                 if stop.is_set() or self.map_writer.lock.locked() or self.cloud.sn != sn:
                     answer.set_result(False)
                     return
-                self.cloud.sn = None
-                self.rec.forget_account_sn(sn)
+                if not self.rec.forget_account_sn(sn):      # a run or plan started since the cloud's check: it
+                    answer.set_result(False)                # keeps the robot, so the cloud keeps its route too
+                    return
+                self.cloud.sn = None                        # (if the forget raises, the serial stays set)
                 answer.set_result(True)
             except BaseException as exc:
                 answer.set_exception(exc)

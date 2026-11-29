@@ -116,11 +116,19 @@ What we ask:
   not an answer to a review question.
 - **Keep it to the issue.** Assistants like to tidy up along the way; revert anything the issue didn't ask for.
 - **No invented robot behaviour.** If the assistant "knows" a command, payload or field meaning that isn't in
-  `docs/dev/` or a capture, it made it up. Remove it and ask for a capture instead.
+  `docs/dev/` (a capture or a **[static read]**), it made it up. Remove it and ask for a capture instead.
 - **No real data in the prompt that ends up in the repo.** Assistants copy what you show them. Give them the demo,
   not your yard.
 - **Don't let an assistant drive your robot.** Develop against `DEMO=1`. The panel's own AI assistant support
   (Settings → AI assistant) is a separate feature for using the panel (off by default, behind the same interlocks), not for developing it.
+
+## Static reads of the official app
+
+A fact read from the official app's code, without running it, counts as a source as well as a capture (ADR 0014).
+Put it in `docs/dev/` marked **[static read]**, with the app version. Only facts go in the repo: never the app's
+code, keys, secrets or assets. A static read says what the app sends, not what the robot does, so a write learned
+this way is still replayed against a harmless test object on a real robot before it is used, and a capture that
+disagrees with it wins.
 
 ## Recording an app edit
 

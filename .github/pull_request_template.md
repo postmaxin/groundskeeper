@@ -13,7 +13,7 @@
 
 ## Safety (tick what applies, or "none")
 
-- [ ] Sends a new command to the robot: it comes from a capture of the official app (link it)
+- [ ] Sends a new command to the robot: it comes from a capture or a documented static read of the official app (link it)
 - [ ] Changes an interlock, guard, default or switch: it fails closed and no default got looser
 - [ ] Writes to the robot: the result is read back and put back on a mismatch
 - [ ] Changes sign-in, tokens or which paths are open

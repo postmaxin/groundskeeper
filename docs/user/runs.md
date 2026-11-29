@@ -25,3 +25,5 @@ through stretches where the robot stood still, or the whole run in about 30 s), 
   link or late corrections where there was one) and hard going.
 - **Colour:** the track by RTK, satellites, HaLow, battery, blade load, slope, speed or wheel slip.
 - **Join with previous:** one mow split into two runs (a long charge break) can be joined.
+- **A head change ends a run.** Swapping heads with a run open (the mower off, the snow blower on) ends that run as
+  "head changed", recorded with the head it had; driving with the new head is a run of its own.

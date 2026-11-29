@@ -1,6 +1,6 @@
 # 0004. Robot writes only from captures, read back and undone on a mismatch
 
-- **Status:** Accepted
+- **Status:** Superseded by 0014
 - **Date:** 2026-11-11 (recorded; decided when map writing was built)
 - **Links:** design §7.4, §14; `docs/dev/map-writes.md`
 

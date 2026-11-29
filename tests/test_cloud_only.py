@@ -368,8 +368,8 @@ def test_no_serial_is_checked_during_a_run(tmp_path):
 
 
 def test_the_serial_is_not_dropped_while_a_map_write_holds_the_lock(tmp_path, monkeypatch):
-    """#66: a sign-in to an account without the kept robot dropped the serial mid-write, so the write's later steps
-    and its rollback went to snowbot/None/... Like an open run, a held writer lock defers the check."""
+    """#213: a sign-in to an account without the kept robot dropped the serial mid-write, so the write's later
+    steps and its rollback went to snowbot/None/... Like an open run, a held writer lock defers the check."""
     o, env, store = _ops(tmp_path, monkeypatch)
     sdk = FakeSDK([SN2])                                         # the new account lacks the kept robot
     c = cloud(tmp_path, sdk, sn=SN)
@@ -390,7 +390,7 @@ def test_the_serial_is_not_dropped_while_a_map_write_holds_the_lock(tmp_path, mo
 
 
 def test_a_write_that_starts_after_the_last_check_keeps_the_serial(tmp_path, monkeypatch):
-    """#94: the cloud's last sn_source() check saw no write, then a write took the lock before the serial was
+    """#213: the cloud's last sn_source() check saw no write, then a write took the lock before the serial was
     dropped. The drop is decided on the event loop, where the lock is, so it is refused and nothing goes to
     snowbot/None/..."""
     o, env, store = _ops(tmp_path, monkeypatch)
@@ -435,6 +435,27 @@ def test_a_stopped_workers_forget_request_is_ignored(tmp_path, monkeypatch):
         o._loop = asyncio.get_running_loop()
         stop.set()
         assert await asyncio.to_thread(o._cloud_forgot_sn, SN, stop) is False
+
+    run(scenario())
+    assert c.sn == SN and _kept(store) != {}
+
+
+def test_a_failed_forget_keeps_the_serial_set(tmp_path, monkeypatch):
+    """If forgetting the kept serial raises, the cloud must still have its serial: clearing it first would leave the
+    panel publishing to snowbot/None/... with the serial still kept."""
+    o, env, store = _ops(tmp_path, monkeypatch)
+    o.cloud = c = cloud(tmp_path, FakeSDK([SN2]), sn=SN)
+    o.rec.keep_sn(SN)
+
+    def boom(sn):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(o.rec, "forget_account_sn", boom)
+
+    async def scenario():
+        o._loop = asyncio.get_running_loop()
+        with pytest.raises(OSError):
+            await asyncio.to_thread(o._cloud_forgot_sn, SN, threading.Event())
 
     run(scenario())
     assert c.sn == SN and _kept(store) != {}
@@ -647,6 +668,22 @@ def test_the_recorder_keeps_a_robot_that_is_mowing_when_the_forget_arrives(tmp_p
     r.run_id = 7
     r.forget_account_sn(SN)
     assert r.sn == SN and _kept(store)["sn"] == SN and told == [SN]    # and the cloud is sent back to it
+
+
+def test_a_plan_that_starts_before_the_forget_keeps_the_clouds_serial(tmp_path, monkeypatch):
+    """The cloud's check passed while idle; a plan started before the loop ran the drop: the recorder keeps the
+    robot, so the cloud must keep its serial and answer False (it asks again later)."""
+    o, env, store = _ops(tmp_path, monkeypatch)
+    o.cloud = c = cloud(tmp_path, FakeSDK([SN2]), sn=SN)
+    assert o.rec.use_found_sn(SN)
+    o.rec.plan_active = lambda ts=None: True
+
+    async def scenario():
+        o._loop = asyncio.get_running_loop()
+        return await asyncio.to_thread(o._cloud_forgot_sn, SN, threading.Event())
+
+    assert run(scenario()) is False
+    assert c.sn == SN and o.rec.sn == SN and _kept(store)["sn"] == SN
 
 
 def test_no_robot_switch_during_a_write(tmp_path, monkeypatch):

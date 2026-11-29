@@ -169,6 +169,7 @@ class Recorder:
         self.run_id: int | None = None
         self.run_stats: RunStats | None = None
         self.run_started = 0.0
+        self.run_head: int | None = None  # the head the open run was recorded with (a change ends the run)
         self.activity = "idle"            # runs.activity() of the latest snapshot
         self.activity_at = 0.0            # when it last changed
         self.plan: PlanStatus | None = None   # latest get_plan_feedback, parsed
@@ -813,12 +814,20 @@ class Recorder:
                                              f"{ACTIVITY_LABELS.get(act, act)}")
             self.activity, self.activity_at, self._plan_due = act, ts, True
         self._track_stall(ts, t, act)
+        if self._head_swapped():
+            # A different head (or none) is a different job: the run so far ends here, and the next movement starts
+            # a run of its own with the new head. Without this one run carried on through a swap from one head to
+            # the next, recorded as the head it started with.
+            self.detector.close()
+            self._end_run("head changed")
         change = self.detector.update(ts, t, self.plan_active(ts))
         if change == "start":
             # The plan's name comes with its first plan reply (_on_plan). StateMSG.plan_msg is not a name: it is
             # the robot's status text ("Goal canceled ", a route error's advice, a snow head's NO_THROW_ZONE …).
             self.run_id = self.store.start_run(ts, t.get("head_type"), None)
             self.run_stats, self.run_started, self.run_plan, self._plan_due = RunStats(), ts, None, True
+            head = t.get("head_type")
+            self.run_head = head if type(head) is int else None
             self.store.event("run_started", f"run {self.run_id} ({telemetry.head_label(t.get('head_type'))})")
         if self.run_id is not None and self.run_stats is not None:
             if act not in HELD or is_moving(t):
@@ -826,17 +835,27 @@ class Recorder:
             elif t.get("error_code"):                      # parked: only an error still counts
                 self.run_stats.max_error = max(self.run_stats.max_error, int(t["error_code"]))
         if change == "end" and self.run_id is not None:
-            reason = end_reason(t, self.run_stats, self.run_plan, self.detector.paused_out)
-            self.store.end_run(self.run_id, max(self.detector.last_moving, self.run_started), reason, self.run_stats)
-            self.store.event("run_ended", f"run {self.run_id}: {reason}, {self.run_stats.distance_m:.0f} m")
-            finished = self.run_id
-            self.run_id, self.run_stats, self.run_plan = None, None, None
-            try:
-                self._finish_wifi_survey(finished)
-            except Exception:
-                log.exception("Wi-Fi survey wrap-up failed")
-            if self.loop:
-                self.loop.create_task(self.analyze_run(finished))
+            self._end_run(end_reason(t, self.run_stats, self.run_plan, self.detector.paused_out))
+
+    def _head_swapped(self) -> bool:
+        """Has a message named a head other than the open run's since the run started? Only a message that itself
+        carried a head counts (ADR 0009: the merged snapshot keeps an old head), and only a whole number on both
+        sides: a run recorded with no known head, or a report the panel can't read, ends nothing."""
+        return (self.run_id is not None and self.run_stats is not None and self.run_head is not None
+                and type(self.head_type) is int and self.head_at >= self.run_started
+                and self.head_type != self.run_head)
+
+    def _end_run(self, reason: str) -> None:
+        self.store.end_run(self.run_id, max(self.detector.last_moving, self.run_started), reason, self.run_stats)
+        self.store.event("run_ended", f"run {self.run_id}: {reason}, {self.run_stats.distance_m:.0f} m")
+        finished = self.run_id
+        self.run_id, self.run_stats, self.run_plan, self.run_head = None, None, None, None
+        try:
+            self._finish_wifi_survey(finished)
+        except Exception:
+            log.exception("Wi-Fi survey wrap-up failed")
+        if self.loop:
+            self.loop.create_task(self.analyze_run(finished))
 
     def _track_stall(self, ts: float, t: dict, act: str) -> None:
         x, y = t.get("x"), t.get("y")
@@ -923,6 +942,8 @@ class Recorder:
                 self.store.event("run_joined", f"run {self.run_id} continues run {prev['id']} (same plan session)")
                 last_xy = self.run_stats.last_xy
                 self.run_id, self.run_started = prev["id"], prev["started"]
+                if self.run_head is None and type(prev.get("head_type")) is int:
+                    self.run_head = prev["head_type"]
                 self.run_stats = RunStats.from_run(merged)
                 self.run_stats.last_xy = last_xy
                 self._join_survey(prev["id"], merged_from)
@@ -979,15 +1000,16 @@ class Recorder:
         self.received, self.last_message_at = 0, 0.0     # nothing heard from the next robot yet
         self._map_wake.set()
 
-    def forget_account_sn(self, sn: str) -> None:
+    def forget_account_sn(self, sn: str) -> bool:
         """The signed-in Yarbo account has no robot with serial `sn`: forget it and its state; the cloud finds the
-        robot on this account again. A serial kept since (another robot chosen meanwhile) is left alone."""
+        robot on this account again. A serial kept since (another robot chosen meanwhile) is left alone. Returns False
+        when it kept `sn` because the robot is mowing, True otherwise."""
         if self.sn == sn and (self.run_id or self.plan_active() is True):
             # It started mowing after the cloud's check: keep it (the guards must go on watching) and send the
             # cloud back to it.
             if self.on_sn:
                 self.on_sn(sn)
-            return
+            return False
         kept = found_sn(self.store)
         if kept.get("sn") == sn:
             self.store.delete_setting(FOUND_SN)
@@ -995,6 +1017,7 @@ class Recorder:
         if self.sn == sn:
             self._forget_robot_state()
             self.sn, self._state_sn = None, None
+        return True
 
     def keep_sn(self, sn: str, source: str = "account") -> bool:
         """Keep a found serial so a restart knows the robot without asking the account again. The Yarbo account is the

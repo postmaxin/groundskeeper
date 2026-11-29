@@ -22,6 +22,8 @@ for (const [label, access] of [["off", { disabled: true }], ["on", { tokens: [] 
   const cards = ctx.secAccess({ access, st: { metrics_enabled: false } });
   out[label] = names(cards);
 }
+out.failed = names(ctx.secAccess({ access: null, st: {} }));                      // the fetch failed
+out.empty = names(ctx.secAccess({ access: { tokens: [], people: [] }, st: {} }));   // it worked, nobody signed in
 const cards = ctx.secAccess({ access: { disabled: true }, st: { metrics_enabled: true } });
 const btn = cards.flatMap((c) => c.kids.flat(9)).flatMap((r) => (r && r.kids ? r.kids.flat(9) : []))
   .flatMap((n) => (n && n.kids ? n.kids.flat(9) : [])).find((n) => n && n.tag === "button");

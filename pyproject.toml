@@ -40,18 +40,24 @@ dev = [
     "pytest",
     "jsonschema>=4.26.0",
     "shapely>=2.2.0",
+    "hatchling",
 ]
 
 [tool.hatch.version]
 path = "app/version.py"               # __version__
 
 # The wheel is app/ plus the panel's bundled files, kept under app/_data/ in the same layout they have beside app/ in a
-# checkout (app/paths.py finds either). The repo's top-level folders stay where they are.
+# checkout (app/paths.py finds either). The repo's top-level folders stay where they are. web/vendor (MapLibre,
+# three.js, the Agora SDK) is left out: the Dockerfile fetches those with their notices, and a copy built from a dev
+# checkout would carry them without. See "As a Python package" in the README.
 [tool.hatch.build.targets.wheel]
-packages = ["app"]
+include = ["app", "catalog", "web", "docs/user"]
+exclude = ["web/vendor"]
 
-[tool.hatch.build.targets.wheel.force-include]
+[tool.hatch.build.targets.wheel.sources]
 "catalog" = "app/_data/catalog"
 "web" = "app/_data/web"
 "docs/user" = "app/_data/docs/user"
+
+[tool.hatch.build.targets.wheel.force-include]
 "CHANGELOG.md" = "app/_data/CHANGELOG.md"

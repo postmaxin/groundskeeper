@@ -271,6 +271,16 @@ def test_two_accounts_each_get_their_own_event(t):
     assert sorted(_opened(t)) == ["robot video: front camera opened by Ann", "robot video: front camera opened by Bo"]
 
 
+def test_two_subjects_sharing_their_first_120_characters_each_get_their_own_event(t):
+    switch(t)
+    for sub in ("x" * 120 + "-one", "x" * 120 + "-two"):
+        tok = t.auth.new_session("test", user="Same Name", sub=sub)
+        c = TestClient(main.app, base_url="http://panel.test")
+        c.cookies.set(auth.COOKIE, tok)
+        assert ask(t, "front", client=c).status_code == 200
+    assert len(_opened(t)) == 2
+
+
 def test_a_refused_or_failed_request_records_no_opened_event(t):
     assert ask(t).status_code == 403                         # setting off
     switch(t)
