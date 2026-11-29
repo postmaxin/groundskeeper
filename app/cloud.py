@@ -42,9 +42,10 @@ class CloudTransport:
         # Set by Ops: where the kept serial came from ("account"; older installs "heart_beat" or "settings"; None to
         # skip the check, as during a run), and what to do when a serial the signed-in account lacks is dropped.
         self.sn_source: Callable[[], str | None] | None = None
-        # on_forget(sn) -> bool: called on the worker thread; it must drop the serial (set `sn` to None) itself, on the
+        # on_forget(sn, stop) -> bool: called on the worker thread (`stop` is its stop event: a stopped worker's
+        # answer is stale and must not drop anything); it must drop the serial (set `sn` to None) itself, on the
         # thread that publishes, and answer True, or answer False to keep it (a write is under way: #94).
-        self.on_forget: Callable[[str], bool] | None = None
+        self.on_forget: Callable[[str, threading.Event], bool] | None = None
         self._check_sn = False           # after a sign-in: is the kept serial on this account?
         self._check_tried_at = 0.0
         self._devices_at = 0.0
@@ -272,14 +273,14 @@ class CloudTransport:
         if any(d.sn == self.sn for d in robots):
             self._check_sn = False
             return None
-        if not self._drop_sn(self.sn):
+        if not self._drop_sn(self.sn, stop):
             self._check_tried_at = 0.0          # refused (a write is under way): still pending, asked again soon
             return None
         self._check_sn = False
         log.info("the signed-in Yarbo account has no robot with the kept serial: finding the robot again")
         return robots
 
-    def _drop_sn(self, sn: str) -> bool:
+    def _drop_sn(self, sn: str, stop: threading.Event) -> bool:
         """Forget the kept serial. Without Ops it is just cleared. With Ops the decision and the clearing both happen
         on the event loop, where the map writer's lock is, so no write can start between them (#94); anything but a
         clear True answer (no loop, loop closing, no answer in time) keeps the serial."""
@@ -287,7 +288,7 @@ class CloudTransport:
             self.sn = None
             return True
         try:
-            return self.on_forget(sn) is True and self.sn is None
+            return self.on_forget(sn, stop) is True and self.sn is None
         except Exception as exc:
             log.warning("could not drop the kept serial: %s", type(exc).__name__)
             return False

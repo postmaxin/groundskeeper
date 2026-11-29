@@ -3,6 +3,7 @@ the follow-cam. Kept out of the recorder so recording stays simple and always on
 import asyncio
 import concurrent.futures
 import logging
+import threading
 import time
 from datetime import datetime
 
@@ -188,11 +189,11 @@ class Ops:
             return None
         return found_sn(self.store).get("from")
 
-    def _cloud_forgot_sn(self, sn: str) -> bool:
+    def _cloud_forgot_sn(self, sn: str, stop: threading.Event) -> bool:
         """From the cloud worker thread: the signed-in account has no robot with serial `sn`. Decided and done on the
         event loop, where the map writer's lock lives: a write that holds it keeps the serial (False, the cloud asks
         again later), and none can start before the serial is gone, so no write publishes to snowbot/None/... (#94).
-        False too when there is no loop to ask or it does not answer: fail closed."""
+        Also False when the worker was stopped meanwhile (a new sign-in owns the check now). False too when there is no loop to ask or it does not answer: fail closed."""
         loop = self._loop
         if loop is None:
             return False
@@ -202,7 +203,7 @@ class Ops:
             if not answer.set_running_or_notify_cancel():
                 return                                  # the worker gave up waiting: nothing is done
             try:
-                if self.map_writer.lock.locked() or self.cloud.sn != sn:
+                if stop.is_set() or self.map_writer.lock.locked() or self.cloud.sn != sn:
                     answer.set_result(False)
                     return
                 self.cloud.sn = None

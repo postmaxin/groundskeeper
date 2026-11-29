@@ -341,7 +341,7 @@ def test_a_serial_from_another_account_is_dropped_after_a_sign_in(tmp_path):
     stop = CountingStop(2)
     c = cloud(tmp_path, FakeSDK([SN2, "YB0000DEMO0003"]), sn=SN)
 
-    def forget(sn):
+    def forget(sn, stop):
         forgot.append(sn)
         c.sn = None
         return True
@@ -396,34 +396,48 @@ def test_a_write_that_starts_after_the_last_check_keeps_the_serial(tmp_path, mon
     o, env, store = _ops(tmp_path, monkeypatch)
     c = cloud(tmp_path, FakeSDK([SN2]), sn=SN)
     o.cloud = c                                                  # the one Ops forgets the serial on
-    c.sn_source, c.on_forget, c._check_sn = o._kept_sn_source, o._cloud_forgot_sn, True
+    c.on_forget, c._check_sn = o._cloud_forgot_sn, True
     o.rec.keep_sn(SN)
-    seen = []
+    answers, seen = [], []
+
+    async def _take_lock():
+        await o.map_writer.lock.__aenter__()
+
+    def source_then_write_starts():
+        answers.append(o._kept_sn_source())                      # what the worker's check sees: no write yet
+        if len(answers) == 2:                                    # the final check, after the listing: it passes, and
+            asyncio.run_coroutine_threadsafe(_take_lock(), o._loop).result(timeout=5)   # only then the write starts
+        return answers[-1]
+
+    c.sn_source = source_then_write_starts
 
     async def scenario():
         o._loop = asyncio.get_running_loop()
-        real = c._list_robots
-
-        def list_then_write_starts(stop, force=False):
-            robots = real(stop, force=force)
-            # The worker's last sn_source() check is behind it: the writer now takes the lock, on the loop.
-            asyncio.run_coroutine_threadsafe(_take_lock(), o._loop).result(timeout=5)
-            return robots
-
-        async def _take_lock():
-            await o.map_writer.lock.__aenter__()
-
-        c._list_robots = list_then_write_starts
         got = await asyncio.to_thread(c._kept_sn_elsewhere, threading.Event())
-        seen.append((got, c.sn, c._check_sn, o.map_writer.lock.locked()))
+        seen.append((got, c.sn, c._check_sn, o.map_writer.lock.locked(), answers[:]))
         await o.map_writer.lock.__aexit__(None, None, None)
-        c._check_tried_at = 0.0
-        c._list_robots = real
+        c.sn_source, c._check_tried_at = o._kept_sn_source, 0.0
         assert await asyncio.to_thread(c._kept_sn_elsewhere, threading.Event()) is not None
         assert c.sn is None
 
     run(scenario())
-    assert seen == [(None, SN, True, True)]                      # refused: serial kept, check still pending
+    assert seen == [(None, SN, True, True, ["account", "account"])]   # both checks passed; the drop was refused
+
+
+def test_a_stopped_workers_forget_request_is_ignored(tmp_path, monkeypatch):
+    """A new sign-in stopped the worker while its drop was queued: the loop must not act on the old lookup."""
+    o, env, store = _ops(tmp_path, monkeypatch)
+    o.cloud = c = cloud(tmp_path, FakeSDK([SN2]), sn=SN)
+    o.rec.keep_sn(SN)
+    stop = threading.Event()
+
+    async def scenario():
+        o._loop = asyncio.get_running_loop()
+        stop.set()
+        assert await asyncio.to_thread(o._cloud_forgot_sn, SN, stop) is False
+
+    run(scenario())
+    assert c.sn == SN and _kept(store) != {}
 
 
 def test_the_cloud_never_publishes_without_a_serial(tmp_path):
