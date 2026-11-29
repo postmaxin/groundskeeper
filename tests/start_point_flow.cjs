@@ -11,7 +11,7 @@ const cut = (head) => {
   if (at < 0 || end < 3) throw new Error(`${head} not found in web/ops.js`);
   return src.slice(at, end);
 };
-const noLeftOff = src.match(/^const NO_LEFT_OFF = .*$/m);
+const noLeftOff = src.match(/^const NO_LEFT_OFF = [\s\S]*?\);$/m);
 if (!noLeftOff) throw new Error("NO_LEFT_OFF not found in web/ops.js");
 
 const asked = [];          // every preview asked for: {args, answer(preview)}
@@ -35,6 +35,8 @@ const out = {
   finished: at({ ...run, end_reason: "plan finished", plan_progress_pct: 100 }),
   panelRestarted: at({ ...run, end_reason: "recorder restarted" }),
   neverResumed: at({ ...run, end_reason: "paused, not resumed" }),
+  robotChanged: at({ ...run, end_reason: "robot changed" }),   // another robot's progress (#203)
+  headChanged: at({ ...run, end_reason: "head changed" }),     // the run before a head swap (#202, #203)
   stillOpen: at({ ...run, ended: null }),
   otherPlan: at({ ...run, plan_session: "11:9950" }),          // plan 11 is not plan 1
   noSession: at({ ...run, plan_session: null }),

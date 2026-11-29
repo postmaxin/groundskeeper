@@ -37,8 +37,8 @@ only grows and an area only shrinks.
 Map writing must be on ([Safety](#help/safety)) and the robot docked and idle. No-go zones, pathways and dead ends can be
 added, changed and deleted; areas can be reshaped and renamed in place; no-vision zones can be added, deleted,
 switched on or off, reshaped and renamed (adding one asks first: the robot ignores its cameras inside it). Adding or
-deleting areas stays in the Yarbo app, and so does a no-vision zone's obstacle bypass (shown like an area's obstacle
-avoidance mode). Every write is read back; a mismatch
+deleting areas stays in the Yarbo app, and so does a no-vision zone's obstacle bypass (shown with the app's names
+for it). Every write is read back; a mismatch
 undoes everything sent.
 
 A pathway's **Mow settings** (select it) are read from the robot and saved straight to it: speed, obstacle sensing,

@@ -6,8 +6,9 @@ import zlib
 
 # Fields whose values are secrets: another client's commands are logged and captured (to learn their formats), and
 # e.g. the app's change_to_wifi carries the Wi-Fi password (2026-10-10). The key stays, the value is masked.
-# Not plain "pass": by_pass_level and the *_bypass switches are settings, not secrets.
-_SECRET = r"passw|passphrase|pwd|secret|token|psk|mail"
+# Not plain "pass": by_pass_level and the *_bypass switches are settings, not secrets. "deployment": a firmware update
+# report's deployment_id (device/ota_feedback, #232) may identify the robot or the account.
+_SECRET = r"passw|passphrase|pwd|secret|token|psk|mail|deployment"
 SECRET_KEY = re.compile(_SECRET, re.I)
 MASK = "•••"
 # "key": "value" for a secret key; the value may be cut short (a stored sample ends mid-string).

@@ -23,6 +23,23 @@ pass=JWT`. Legacy broker: `user=JWT, pass=""`. Hosts come from the unauthenticat
 `GET https://data-api.yarbo.ai/sdk/config`. A `Not authorized` from the new broker usually means a stale session
 (the SDK can swallow a failed token refresh), not a problem with the account.
 
+**How the official app picks a broker** **[static read]** (Yarbo app 3.19.10; see Access control for the label): it
+asks its own migration query whether the robot is migrated (`data.migrated`). Migrated selects a **Tencent TDMQ**
+broker with username = the JWT and an empty password; not migrated selects a **dedicated EMQX Cloud** broker with
+username = the account email and password = the JWT. Both hosts are fixed in the app (port 8883), which never calls
+`/sdk/config`. Its other modes are the Rover Hotspot (below) and a legacy one that 3.19.10 never selects.
+
+The app's query is not the SDK's: it is a different path (an MQTT migration query, where the SDK asks an EMQX
+migration query) on a different cloud host. The two agree on one broker: the SDK's built-in default for its new
+broker is the same dedicated EMQX Cloud host the app uses when not migrated, with the same email + JWT credentials.
+So "migrated" means different things to the two. The likelier reading is two separate migrations: from the legacy
+broker to EMQX (the SDK's flag), then from EMQX to TDMQ (the app's flag). The other reading is that the app's flag
+reverses the SDK's; the code alone does not settle it.
+
+The panel follows the SDK, not the app (`app/cloud.py`): migrated → the SDK config's `new_mqtt_host` with the SDK's
+new-broker credentials, otherwise its `mqtt_host` with the legacy ones; `cloud.status()["broker"]` says which
+(`new` or `legacy`) and the host. Whether any robot is on the app's TDMQ broker yet has not been seen.
+
 **Official command catalogue:** the SDK's `devices/yarbo_Y.json` → `control_topics`. It covers plan run control
 (`start_plan`, `pause`, `resume`, `stop`, `cmd_recharge`), blade, lights, sound, child lock, follow mode, person
 detection, obstacle handling, wireless charging and the read requests. **It has no map, plan or schedule writes and
@@ -38,16 +55,34 @@ measures the percent (area or route length) and what it reports as plan progress
 
 ## Message format
 
-- **Requests:** `snowbot/{SN}/app/{cmd}`, payload `zlib.compress(json.dumps({...}))`.
+- **Requests:** `snowbot/{SN}/app/{cmd}`, payload `zlib.compress(json.dumps({...}))`. **[static read]** The app
+  compresses only when the robot's firmware version, as the app reads it, is 3.9.0 or later (or not yet known),
+  and sends plain JSON otherwise; it decides per incoming message whether a payload is compressed.
 - **Replies:** `snowbot/{SN}/device/data_feedback`, zlib JSON `{topic: <cmd>, state: 0, msg, data}`. `state` 0 is
   success; negative values are errors with a message.
 - **Replies are matched by topic name only.** There is no request id. Two requests for the same command in flight
-  cannot be told apart, so a client must serialise them and check any id the reply carries.
+  cannot be told apart, so a client must serialise them and check any id the reply carries. **[static read]** The
+  app does the same: it takes the first `data_feedback` whose `topic` equals the command name. It waits 5 s by
+  default and 15 s for most reads and writes; some wait longer (for example 60 s for `change_to_wifi` and
+  `read_global_params`, 90 s for `preview_plan_path`). Run commands, the keep-awake and `clear_plan_state` are sent
+  without waiting for one.
+- **Subscriptions** **[static read]**: the app subscribes to one filter, `snowbot/{SN}/device/+`, not to `app/#`,
+  and drops a message whose topic names another serial. The panel subscribes to `snowbot/{SN}/device/#` and
+  `snowbot/{SN}/app/#`, the second to see the official app's commands (`app/cloud.py`).
 - **Heartbeat:** `snowbot/{SN}/device/heart_beat`, **plain** JSON `{"working_state":0|1}`, about 0.6 Hz, always on.
 - **`DeviceMSG`** streams at about 1–2 Hz only while the phone app is connected. Otherwise poll `get_device_msg`.
 - **Run commands get no reply** on either broker. Confirm them by the robot's state changing.
 - Other device streams seen: `device/recharge_feedback`, `device/cloud_points_feedback`, `device/combined_odom_path`
   (the trail while the app records a boundary by driving).
+- **Firmware update reports** **[static read]** (3.19.10): `snowbot/{SN}/device/ota_feedback` carries
+  `deployment_id`, `update_version`, `progress`, `start_time` and `state`; the app shows an update dialog or a
+  progress dialog from it. What each `state` value means, the range and unit of `progress` and `start_time`, and how
+  often the robot sends it are not known: no robot has been seen sending it yet. The panel keeps the latest version,
+  progress (taken as 0–100) and state, never `deployment_id`, and holds starts while progress is strictly between 0
+  and 100 (`app/recorder.py` `_on_ota`). It sends nothing about updates (`set_ota_config` stays unsent). A progress
+  the panel can't read (not a number, or outside 0–100) starts no hold and ends none: only 100 from the held update,
+  or 10 minutes without an in-progress report, ends one. The report is kept in memory only and forgotten when the
+  robot changes, so a panel restart during an update loses the hold until the robot reports again.
 - The official app no longer sends a `get_controller` handshake (recordings of 2026-10-21: lights, sound,
   undocking, manual driving and return to dock, none with a handshake). It sends `set_working_state` every few seconds
   while open, apparently a keep-awake. Read requests and plan/map saves never needed a handshake.
@@ -84,6 +119,21 @@ a new link watchdog says the link can deliver it now, and through the cloud othe
 the rover was connected over it. Neither route has been tried from the panel, which stays cloud only (ADR 0007);
 Bluetooth is open to contributors under ADR 0011.
 
+**Yarbo's own read-only set** **[static read]**, 3.19.10: for a session whose sign-in token carries the after-sale
+role (which the app also gives to `view` sessions), the app refuses before sending any command whose topic is not one
+of these 28. It is a gate in the app, not on the robot or broker. Other roles are not limited to this list, but two
+of its commands are after-sale only: the app refuses `set_plan_roller`, and `mower_head_sensor_switch` with a state
+of 0 or more, for any other role. The 28:
+`get_device_msg`, `set_working_state`, `get_map`, `read_gps_ref`, `read_all_plan`, `read_schedules`,
+`get_all_map_backup`, `get_plan_history`, `set_plan_roller`, `read_global_params`, `read_all_area_params`,
+`read_area_params`, `read_blower_area_params`, `read_blower_pathway_params`, `read_deadend_params`,
+`read_mower_area_params`, `get_clean_area_path`, `preview_plan_path`, `preview_snowbot_area_path`,
+`check_map_connectivity`, `get_connected_wifi_info`, `get_connect_wifi_name`, `get_wifi_list`,
+`get_saved_wifi_list`, `bag_record`, `get_plan_feedback`, `get_recharge_path`, `mower_head_sensor_switch`.
+Not all of them are reads: `set_working_state`, `set_plan_roller`, `bag_record` and `mower_head_sensor_switch` are on
+it. Five of the panel's `READ_ONLY_COMMANDS` are not: `read_all_clean_area`, `read_low_cfd_config`,
+`read_tow_params`, `get_map_buckup_from_id` and `read_mower_pathway_params`.
+
 ## Read commands
 
 | Command | Returns |
@@ -107,7 +157,7 @@ Bluetooth is open to contributors under ADR 0011.
 | `get_all_map_backup` | `data` is a JSON string: a list of `{id, name, timestamp (s), is_auto_backup}` |
 | `get_map_buckup_from_id {id}` | One backup's map (**sic, the robot's spelling**) |
 | `get_wifi_list` | `{"wifi_list": [...]}`: about 20 networks, strongest first |
-| `get_connect_wifi_name` | The connected network; no answer when none is connected |
+| `get_connect_wifi_name` | The connected network, `{ip, name, signal}` [static read]; no answer when there is none |
 | `read_clean_area` | `state: -2` "An error occurred while reading the area data"; use `read_all_clean_area` |
 
 Compute-only requests (the robot calculates and answers; nothing on it changes):
@@ -142,8 +192,11 @@ weak link the answer can take 30–60 s, and a request sent after a timeout can 
 (two answers about 0.1 s apart), so a client should use long timeouts, drop repeats and not place late answers on a
 map.
 
-The shape of the `get_connect_wifi_name` answer has not been recorded; the panel accepts a plain name or a dict with
-`wifi_name`, and reads no answer as "no network".
+The `get_connect_wifi_name` answer has not been captured. **[static read]** (3.19.10): the app reads it as
+`{"ip": "<robot's LAN address>", "name": "<SSID>", "signal": "<signal>"}`, with `signal` `"-1"` when it is missing;
+the unit of `signal` is not known (the scan's is 0–100). The panel takes the name from `name` (or `wifi_name`,
+`ssid`, or a plain string), shows the signal from the latest scan only, does not show the address, and reads no
+answer as "no network".
 
 ### Wi-Fi writes
 
@@ -155,14 +208,18 @@ the latter mid-plan); their `data_feedback` replies were not recorded.
 | `change_to_wifi` | `{"wifi_name": "<SSID>", "password": "<password>"}` | Join a network. The robot kept mowing when the app sent it mid-plan |
 | `forget_wifi` | `{"wifi_name": "<SSID>"}` | Forget a saved network |
 
+**[static read]** (3.19.10): the app adds `password` to `change_to_wifi` only when it has one. To rejoin a saved
+network it sends `{"wifi_name": "<SSID>"}` alone. It waits up to 60 s for the reply to `change_to_wifi` and 30 s for
+`forget_wifi`.
+
 Because the replies are unknown, the panel (`app/network.py`) confirms a join by `get_connect_wifi_name` naming the
 network and a forget by a fresh `get_wifi_list` no longer marking it `saved`. It sends both as captured writes
 (through the map writer and the cloud route), only while the robot is docked with no plan. The password is a secret:
 `codec.redact` masks it in stored captures and events, and the control log stores neither it nor the network's name.
 
-**Capture needed:** what the app sends to rejoin a *saved* network (an empty password could replace the working
-one) and to join an *open* one (and what `security` an open network reports). Until then the panel always sends a
-password and does not join open networks.
+**Capture needed:** what the robot does with the app's rejoin of a *saved* network without a password (above; an
+empty password could replace the working one), what the app sends to join an *open* one, and what `security` an open
+network reports. Until then the panel always sends a password and does not join open networks.
 
 ### Link strengths in the device message
 
@@ -197,10 +254,17 @@ size. The metrics endpoint turns these into `yarbo_cpu_usage_ratio`, `yarbo_memo
 | `cmd_roller` | `{"vel": 1000}` | A motor command sent in bursts around blade switches and on opening. Never send it |
 | `smart_vision_control` | `{"state":0}` / `{"state":1}` | Live view off/on; see [Robot video](#robot-video-agora) |
 | `mower_head_sensor_switch` | `{"cmd": 0}` or `{"state": -99}` | A status query on opening; reply state 33, "status query feedback" |
-| `wireless_charging_cmd` | `{"cmd": 0}` | Sent by the app on opening and closing |
+| `wireless_charging_cmd` | `{"cmd": 0}` | Sent by the app on opening and closing. **[static read]**: 0 ends charging (the app's "docking station off"), 1 turns the docking station on, 2 is sent after a 0 when the app's no-charging-period alert fires (one reading: when the user picks Start Charging in the dialog shown at `charging_status` 4, `robot-states.md`) |
 | `cmd_recharge` | `{"cmd": 2}` | Return to dock |
 | `cmd_motor_protect` | `{"state": 15}` | Seen once after a boundary recording |
 | `correct_map` | `{}` | The app's map-drift correction. Refused with state −5 "yarbo rtk status is not 4" without a fixed RTK; never sent by the panel |
+
+Restart and shut down, from the app's shutdown screen; the panel sends neither:
+
+| Command | Payload | Notes |
+|---|---|---|
+| `restart_container` | `{}` | Restart the robot's system. Seen from the app; **[static read]** it waits 15 s for a reply |
+| `shutdown` | `{}` | **[static read]**: shut the robot down; waits 15 s for a reply |
 
 `set_working_state {"state":1}` [observed]: the app sends it about every 4 s while it is open. The robot streams its
 cameras only while someone sends it: with `smart_vision_control` on and no keep-awake it publishes nothing. The app
@@ -394,6 +458,9 @@ Authorization: Bearer <jwt>
 `path_max_low_cfd_dis` (10 m on boundaries and pathways), `draw_path_max_low_cfd_dis` (5 m while recording),
 `enable_advanced_fusion`, `use_global_low_cfd_dis`, and each area's size in m². The size the robot reports for an
 area can be the drawn polygon shrunk by about 0.3 m all round.
+
+**[static read]** (Yarbo app 3.19.7): the app's matching write is `save_low_cfd_config`, a whole-config save; its
+payload and the per-area `save_area_params` are in `map-writes.md` (Dead-reckoning limits). It waits 15 s for the reply.
 
 ## Validation facts
 

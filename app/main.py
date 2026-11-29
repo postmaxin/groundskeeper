@@ -1884,10 +1884,11 @@ async def control_send(request: Request, body: dict = Body(...)):
 
 
 @app.get("/api/control/log")
-async def control_log(request: Request, limit: int = 100, beats: bool = False):
+async def control_log(request: Request, limit: int = 100, beats: bool = False, cmd: str | None = None):
     """The audit log, newest first. The Cameras tile's keep-awake beats that went are left out unless `beats=true`
-    (the Events list notes when they start and stop)."""
-    return {"log": rec(request).store.control_log(limit, beats=beats)}
+    (the Events list notes when they start and stop). `cmd` keeps only that command (the start point looks up the
+    last run's start this way)."""
+    return {"log": rec(request).store.control_log(limit, beats=beats, cmd=cmd or None)}
 
 
 # -- phase 2: schedule ------------------------------------------------------------------------------------------------

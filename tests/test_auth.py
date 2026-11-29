@@ -211,6 +211,24 @@ def test_a_token_asks_for_commands_as_a_token_and_a_person_as_a_user(client, con
         assert controller.calls == [("preview", actor), ("send", actor)]
 
 
+@pytest.mark.parametrize("override", ["true", "false", 1, 0, None, "yes", [True], {}])
+def test_override_is_only_a_json_boolean_and_nothing_is_sent_otherwise(client, controller, override):
+    """#203: the route reads a soft-check override only from a JSON true or false; anything else is a 400 that never
+    reaches the controller (so "false" or 1 can't be read as an override)."""
+    signed_in(client)
+    r = client.c.post("/api/control/send", json={"cmd": "start_plan", "args": {"plan_id": 1}, "confirm": True,
+                                                "override": override})
+    assert r.status_code == 400 and "override" in r.json()["detail"] and controller.calls == []
+
+
+def test_override_true_and_false_reach_the_controller(client, controller):
+    signed_in(client)
+    for v in (True, False):
+        r = client.c.post("/api/control/send", json={"cmd": "pause", "confirm": True, "override": v})
+        assert r.status_code == 200
+    assert controller.calls == [("send", "user"), ("send", "user")]
+
+
 def test_with_sign_in_off_the_panel_treats_callers_as_before(client, controller, monkeypatch):
     monkeypatch.setenv("PANEL_AUTH", "off")
     assert client.c.post("/api/control/send", json={"cmd": "pause", "confirm": True}).status_code == 200

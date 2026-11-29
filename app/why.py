@@ -31,6 +31,8 @@ CHECKS = {
     "Not already running": ("running", "A run is already going", "Wait for it to finish, or stop it", "#live"),
     "No write to the robot in progress": ("writing", "A change is being written to the robot",
                                           "Wait a minute for the map, settings or Wi-Fi change to finish", "#events"),
+    "No firmware update in progress": ("firmware_update", "The robot reports a firmware update in progress",
+                                       "Wait for the update to finish (Robot → Health shows its progress)", "#health"),
     "Yard clear (Frigate)": ("yard", "Someone (or an animal) is in the yard, or the cameras cannot tell",
                              "Wait until the yard is clear; check Frigate if the cameras are down", "#settings/cameras"),
     "Phone app not driving it": ("phone_app", "The Yarbo app is driving it, or the panel cannot tell",
@@ -48,7 +50,7 @@ PAUSES = {
     3: ("power_restart", "The robot restarted", "Check it, then resume from Live or the app", "block"),
     4: ("estop", "The emergency stop is pressed", "Release the stop button on the robot, then resume", "block"),
     5: ("bumper", "The bumper was hit", "Clear what it hit, then resume", "block"),
-    6: ("stuck", "The robot is stuck", "Free it (see the map and cameras), then resume", "block"),
+    6: ("stuck", "Track slippage: it may be stuck", "Free it (see the map and cameras), then resume", "block"),
     7: ("fault", "The robot reports a fault", "See Health for the error, fix it, then resume", "block"),
     9: ("rain", "The robot's rain sensor stopped it", "Wait for the rain to pass and the lawn to dry", "block"),
 }

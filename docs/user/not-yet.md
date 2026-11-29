@@ -7,7 +7,7 @@ What the panel cannot do today, and what would unlock it. A line goes when the f
 |---|---|
 | Add or delete mowing areas | The app does this by driving the robot; a capture of that flow |
 | Join an open Wi-Fi network, or rejoin a saved one without its password | A capture of the app doing each (#56); the Network card asks for the password every time |
-| Change a no-vision zone's obstacle bypass | The app's obstacle-avoidance modes matched to the robot's numbers (0, 1 and 3 seen) |
+| Change a no-vision zone's obstacle bypass | A capture of the app changing it (the panel shows its names, from the app's code) |
 | Change sidewalks or fences (add, reshape, rename, delete) | A capture of the app doing each one; until then those changes stay in the draft |
 | Some area settings: mowing height, obstacle avoidance mode, boundary obstacle avoidance, perimeter direction, turning mode, module gap, route pattern, target height | Changing one at a time in the app with "Record an app edit" running, to match the robot's numbers |
 | A snow blower area's settings (chute direction, snow piles); the mower's settings show read-only on such an area | A capture of the app opening and saving a snow area's settings (#131) |

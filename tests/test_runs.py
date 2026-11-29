@@ -873,7 +873,7 @@ def test_every_pause_reason_reads_as_paused_and_keeps_the_plan_open():
         assert activity(t) == "paused" and plan_flags_active(t) is True
     assert activity({**RETURNING, "recharging": 2}) == "returning"
     assert telemetry.code_label(telemetry.PLAN_ERRORS, -12) == "WP005 Failed to calculate route"
-    assert telemetry.code_label(telemetry.PLAN_ERRORS, -99) == "error -99"
+    assert telemetry.code_label(telemetry.PLAN_ERRORS, -999) == "error -999"
     assert telemetry.code_label(telemetry.PLAN_ERRORS, 1) is None
 
 
@@ -881,6 +881,28 @@ def test_error_minus_25_reads_as_no_throw_direction_for_the_plan_and_the_trip_ho
     from app import telemetry
     assert telemetry.code_label(telemetry.PLAN_ERRORS, -25) == "No throw or blow direction set"
     assert telemetry.code_label(telemetry.RECHARGE_ERRORS, -25) == "No throw or blow direction set"
+
+
+def test_codes_read_as_the_official_app_names_them():
+    # app 3.19.10, a static read (docs/dev/robot-states.md): -44 is a collision there, and the app has no WP017
+    from app import telemetry
+    def plan(code):
+        return telemetry.code_label(telemetry.PLAN_ERRORS, code)
+
+    def home(code):
+        return telemetry.code_label(telemetry.RECHARGE_ERRORS, code)
+
+    assert plan(-44) == home(-44) == "Collision: obstacle in front"
+    assert plan(-52) == "WP030 IMU data anomaly" and plan(-54) == "WP032 Route cut off by a no-go zone"
+    assert plan(-91) == "WP024 Dead corner: obstacles front and rear" and plan(-106) == "TE001 Trimmer lock loose"
+    assert plan(-41) == home(-41) == "Track slippage"
+    for code in (-10, -12, -30, -101, -102):                      # the trip home shows the planning code's text
+        assert home(code) == plan(code) and not home(code).startswith("error")
+    assert home(-48) == "Charging failed: obstacle on the way back"
+    assert home(-9) == "Stuck" and home(-5) == "REC005 Recharge failed"           # the ones already named stay
+    reasons = telemetry.PAUSE_REASONS
+    assert reasons[6] == "track slippage" and reasons[8] == "chute blocked" and reasons[17] == "trimmer angle limit"
+    assert set(reasons) == {1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 17}
 
 
 def test_the_robots_own_stuck_pause_and_plan_errors_alert(tmp_path):

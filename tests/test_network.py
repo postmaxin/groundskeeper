@@ -215,6 +215,25 @@ def test_the_connected_name_is_taken_as_it_is(data, name):
     assert network.parse_connected({"state": 0, "data": data}) == name
 
 
+# The app's own reading of the reply ([static read] 3.19.10, docs/dev/protocol.md -> Wi-Fi list); synthetic values.
+APP_SHAPE = {"ip": "192.0.2.10", "name": "DemoNet", "signal": "64"}
+
+
+@pytest.mark.parametrize("data, name", [(APP_SHAPE, "DemoNet"), (json.dumps(APP_SHAPE), "DemoNet"),
+                                        ({**APP_SHAPE, "name": "", "signal": "-1"}, None),
+                                        ({"ip": "192.0.2.10", "signal": "-1"}, None), ({}, None), ("{}", None)])
+def test_the_apps_ip_name_signal_reply_gives_the_name(data, name):
+    assert network.parse_connected({"state": 0, "data": data}) == name
+
+
+def test_the_name_reply_s_address_and_signal_stay_out_of_the_status():
+    n, rec, *_ = make(connected=APP_SHAPE)
+    run(n.scan())
+    wifi = n.status()["wifi"]
+    assert wifi["connected"] == "DemoNet" and wifi["signal"] == 71.0          # the scan's signal, not the reply's
+    assert "192.0.2.10" not in json.dumps(n.status()) and n.bars() == {"connected": True, "signal": 71.0}
+
+
 def test_a_refused_name_request_is_not_a_name():
     assert network.parse_connected({"state": -1, "msg": "failed", "data": "failed"}) is None
 

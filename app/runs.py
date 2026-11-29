@@ -6,7 +6,7 @@ new one. The signals, checked against the 2026-10-05 recorded runs:
 
 * StateMSG.planning_paused: 0 = no paused plan, 1 = paused (stays 1 while the paused plan waits, even after
   working_state drops to 0), 2 = parked on the charger in the middle of a plan (it goes back out afterwards);
-  also 3 power restart, 4 e-stop, 5 bumper, 6 stuck, 7 fault, 9 rain (telemetry.PAUSE_REASONS).
+  also 3 power restart, 4 e-stop, 5 bumper, 6 track slippage, 7 fault, 9 rain (telemetry.PAUSE_REASONS).
 * StateMSG.on_going_planning: 1 = mowing, 3 = driving between areas / along a pathway, 2 = planning a route.
 * StateMSG.on_going_recharging: 1 = driving to the dock, 3 = docking, 4 = on the charger.
 * StateMSG.car_controller: True while the plan drives the wheels, False while paused.

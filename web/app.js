@@ -385,6 +385,9 @@ function imageryCredit(yard) {
     place.observe(wrap);                    // the phone layout moves the legend without always resizing it
   }
   const src = yard && yard.source;
+  state.imgCredit = (src ? src.attribution : yard?.attribution) || "";
+  const mini = $("#minicredit");            // the camera layout's small map (web/ops.js miniMapCard)
+  if (mini) mini.textContent = state.imgCredit;
   if (!src) { el.textContent = yard?.attribution || ""; return; }
   const cm = src.m_per_px * 100;
   fill(el, `${src.attribution} · ${cm < 10 ? cm.toFixed(1) : Math.round(cm)} cm/px · `,
@@ -1223,13 +1226,19 @@ function statusCard(s) {
   const r = s.robot, run = s.run, p = (run && run.plan) || {};
   // At rest it would only repeat the state, said in the top bar and the Control card's header; it stays for a run, an
   // error, or a robot that is out of the dock and doing something.
-  if (!run && !r.error_code && s.state !== "error" && ["docked", "idle"].includes(s.activity)) return null;
+  // A charging problem keeps it too (3, 5): the robot sits on the dock then, but is not charging. So does a firmware
+  // update the robot reports as under way (#232).
+  const ota = s.ota && s.ota.in_progress ? s.ota : null;
+  const atRest = !run && !r.error_code && s.state !== "error" && ["docked", "idle"].includes(s.activity);
+  if (atRest && !chargingAlert(r) && !ota) return null;
   const held = HELD.has(s.activity);
   return h("div", { class: "card" },
     h("div", { class: "row gap", style: "align-items:baseline;flex-wrap:wrap" },
       h("span", { class: "big", style: `color:${stateColor(s)}` }, s.pause_reason ? `paused: ${s.pause_reason}` : s.state),
       h("span", { class: "muted" }, `${num(r.battery)}% · ${r.head}`)),
     r.error_code ? kv("Error code", colored(CORAL, String(r.error_code))) : null,
+    r.charging_label ? kv("Charging", chargingNote(r)) : null,
+    ota ? kv(otaLabel(ota), colored(AMBER, `${num(ota.progress)}%`)) : null,
     run ? [
       kv("Run started", when(run.started)),
       held && run.held_since ? kv(s.activity === "paused" ? "Paused since" : "Docked since", when(run.held_since)) : null,
@@ -1240,6 +1249,13 @@ function statusCard(s) {
         ? kv("Plan done", `${num(p.progress_pct)}%${p.left_s ? ` · about ${dur(p.left_s)} left` : ""}`) : null,
       h("p", { class: "small", style: "margin:8px 0 0" }, h("a", { href: `#runs/${encodeURIComponent(run.id)}` }, "Open this run"))] : null);
 }
+// "Firmware update to 3.15.0", or without a version when the robot did not name one (device/ota_feedback).
+const otaLabel = (o) => (o.version ? `Firmware update to ${o.version}` : "Firmware update");
+// charging_status 3 (charging failed) asks for a person; 5 (a hot battery) is a delay worth seeing. 4, a no-charging
+// period the user scheduled, is plain text where charging is shown: no chip, no tint.
+const chargingAlert = (r) => r.charging_status === 3 || r.charging_status === 5;
+const chargingNote = (r) => titled(chargingAlert(r) ? colored(r.charging_status === 3 ? CORAL : AMBER, r.charging_label)
+                                                    : h("span", null, r.charging_label), r.charging_hint);
 function rtkColor(status) {
   if (status === 4) return GREEN;
   if (status === 5) return AMBER;
@@ -1272,6 +1288,8 @@ function renderChips(s, streamOk = true) {
   fill($("#chips"),
     s.demo ? titled(chip(SKY, ...(STACKED.matches ? [h("b", null, "Demo")] : [h("b", null, "Demo data"), " · synthetic robot"])), "Demo data · synthetic robot") : null,
     s.plan_error || s.recharge_error ? alertChip("#health", CORAL, h("b", null, "Robot error"), ` ${s.plan_error || s.recharge_error}`) : null,
+    chargingAlert(r) ? titled(alertChip("#health", r.charging_status === 3 ? CORAL : AMBER,
+                                        h("b", null, r.charging_label)), r.charging_hint) : null,
     s.stalled ? alertChip("#live", CORAL, h("b", null, "Not moving"), ` for ${dur(s.stalled_s)}`) : null,
     s.rtk_wait ? alertChip("#live", AMBER, h("b", null, "Waiting for an RTK fix"), ` for ${dur(s.stalled_s)}`) : null,
     s.lost_contact ? alertChip("#health", CORAL, h("b", null, "No data"), ` for ${dur(s.data_age_s)}`) : null,
@@ -1475,7 +1493,8 @@ function renderPlans() {
 
 /* ----------------------------------------------------------- runs view */
 function headName(t) {
-  return { 0: "no head", 1: "Snow Blower", 2: "Blower", 3: "Mower", 4: "Smart Cover", 5: "Mower Pro" }[t] || "unknown head";
+  return { 0: "no head", 1: "Snow Blower", 2: "Blower", 3: "Mower", 4: "Smart Cover", 5: "Mower Pro", 10: "Lawn Mini",
+           11: "Plower", 99: "Trimmer" }[t] || "unknown head";
 }
 
 const METRICS = {
@@ -2127,6 +2146,13 @@ function showOnLiveMap(p) {
   setTimeout(() => state.map.flyTo({ center: [p.lon, p.lat], zoom: 20.5 }), 300);
 }
 
+// Which of Yarbo's cloud brokers the session uses, in plain words. ops.cloud.broker is "new (host)" or "legacy (host)"
+// (app/cloud.py); the address itself stays in Settings → Robot. docs/dev/protocol.md → Brokers.
+function brokerText(broker) {
+  const kind = String(broker || "").split(" ")[0];
+  return kind === "new" ? "new broker" : kind === "legacy" ? "legacy broker" : broker || "not known yet";
+}
+
 async function renderHealth() {
   const panel = $("#p-health");
   const hours = state.healthHours;
@@ -2176,10 +2202,14 @@ async function renderHealth() {
         chart("HaLow signal", [{ points: halow, color: SERIES[0] }], "dBm", 0),
         s ? kv("Robot", `${s.transport.robot.via} · ${s.transport.robot.connected ? "connected" : s.transport.robot.error || "down"}`) : null,
         s ? kv("Messages · read requests", `${s.transport.robot.received} · ${s.transport.robot.read_requests_sent}`) : null,
+        s && s.ops && s.ops.cloud ? kv("Cloud broker", h("span", { title: "Which Yarbo cloud broker the panel is " +
+          "connected to, as Yarbo's SDK picks it at sign-in (its address is in Settings → Robot). A change here can " +
+          "mean Yarbo has moved the robot." }, brokerText(s.ops.cloud.broker))) : null,
         hv ? kv("Home Assistant", hv.ha.enabled ? (hv.ha.error ? colored(CORAL, hv.ha.error) : "publishing") : "not configured") : null),
       networkCard(),
       card("Power",
         r ? kv("Charge · health", `${num(r.battery)}% · ${num(r.battery_health)}%`) : null,
+        r && r.charging_label ? kv("Charging", chargingNote(r)) : null,
         r ? kv("Voltage · current", `${num(r.voltage_v, 1)} V · ${num(r.current_a, 2)} A`) : null,
         cells,
         chart("Battery", [{ points: battery, color: SERIES[0] }], "%", 0),
@@ -2190,6 +2220,10 @@ async function renderHealth() {
         chart("CPU temperature", [{ points: cpu, color: SERIES[1] }], "°C", 0)),
       card("Firmware",
         s ? Object.entries(s.firmware || {}).map(([k, v]) => kv(k.replace("_", " "), v)) : null,
+        s && s.ota ? titled(kv(otaLabel(s.ota), s.ota.in_progress ? colored(AMBER, `${num(s.ota.progress)}%`)
+          : `${s.ota.progress === null ? "no progress yet" : `${num(s.ota.progress)}%`} · ${when(s.ota.at)}`),
+          `Reported by the robot · state ${s.ota.state === null ? "not given" : s.ota.state} (meaning not known)`)
+          : null,
         fwHistory.length ? h("details", { class: "allchecks" }, h("summary", { class: "muted small" }, `History (${fwHistory.length})`), fwHistory) : null),
       card("Errors",
         r ? kv("Now", r.error_code ? colored(CORAL, String(r.error_code)) : "none") : null,

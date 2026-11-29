@@ -96,8 +96,9 @@ def test_the_confirmation_offers_where_the_last_run_got_to():
 
 
 @needs_node
-@pytest.mark.parametrize("case", ["noRun", "finished", "panelRestarted", "neverResumed", "stillOpen", "otherPlan",
-                                  "noSession", "noProgress", "barelyBegun", "beganPartWay"])
+@pytest.mark.parametrize("case", ["noRun", "finished", "panelRestarted", "neverResumed", "robotChanged",
+                                  "headChanged", "stillOpen", "otherPlan", "noSession", "noProgress", "barelyBegun",
+                                  "beganPartWay"])
 def test_no_left_off_point_is_offered_when_the_last_run_cannot_say(case):
     assert start_points()[case] is None
 
