@@ -151,6 +151,13 @@ class RobotLink:
             raise NoRoute(self._why_none())
         return route, transport, self.mark_sent(cmd)     # marked before it goes: the echo can be handled first
 
+    @staticmethod
+    def _release(undo) -> None:
+        """The send is over without being taken back: its mark stands, so the recorder need not keep its undo state."""
+        release = getattr(undo, "release", None)
+        if callable(release):
+            release()
+
     def _sent(self, cmd: str, route: str, reading: bool) -> str:
         if not reading and cmd not in QUIET_COMMANDS:    # a keep-awake beat every 4 s is not "the last command"
             self.last_command = {"cmd": cmd, "route": route, "at": time.time()}
@@ -164,6 +171,7 @@ class RobotLink:
             if callable(undo):
                 undo()                   # it never went, so it is not ours
             raise
+        self._release(undo)
         return self._sent(cmd, route, reading)
 
     async def _asend(self, cmd: str, payload: dict, reading: bool = False, recheck=None, no_wait: bool = False,
@@ -185,15 +193,19 @@ class RobotLink:
                 last_word()                              # no await from here to the publish, which never blocks
                 transport.publish(cmd, payload)
         except DeliveryUncertain:
+            self._release(undo)
             raise                        # it may still arrive: its echo is still ours
         except asyncio.CancelledError:
             if route != ROUTE_BLE and callable(undo):
                 undo()                   # a cloud publish has no await in it, so a cancel means it never went
+            if route == ROUTE_BLE:
+                self._release(undo)
             raise                        # BLE: cancelled mid-write may be part out, so the mark stays (it expires)
         except BaseException:
             if callable(undo):
                 undo()                   # it never went, so it is not ours
             raise
+        self._release(undo)
         return self._sent(cmd, route, reading)
 
     def why_no_writes(self) -> str | None:

@@ -928,5 +928,71 @@ def test_the_controllers_context_makes_no_robot_reads():
     src = inspect.getsource(ops.Ops.context)
     awaited = re.findall(r"await (?:self\.)?([\w.]+)", src)
     assert awaited, "the context no longer awaits anything: drop this guard"
-    assert not [a for a in awaited if re.match(r"(?:request|reload_|read|aread|acommand|_send_read)", a.split(".")[-1])]
-    assert not re.search(r"(?:rec|link)\.(?:request|reload_map|read_|aread|acommand)", src)
+    # any mention of a robot read, even passed to a helper (await helper(self.rec.reload_map)), fails
+    assert not re.search(r"(?:request\w*|reload_map|_send_read|aread|acommand|read_area_records)", src)
+
+
+def test_an_undo_called_twice_does_not_take_back_another_sends_mark(monkeypatch):
+    from app import recorder
+    from app.recorder import Recorder
+    clock = [1000.0]
+    monkeypatch.setattr(recorder.time, "time", lambda: clock[0])
+    r = Recorder.__new__(Recorder)
+    r._sent = {}
+    first = r.mark_sent("get_wifi_list")
+    clock[0] += 5
+    r.mark_sent("get_wifi_list")                        # a second read is still pending
+    first()
+    first()
+    assert r._sent["get_wifi_list"] == 1005.0
+
+
+def test_a_released_mark_leaves_no_state_and_a_later_failure_falls_back_to_it(monkeypatch):
+    from app import recorder
+    from app.recorder import Recorder
+    clock = [1000.0]
+    monkeypatch.setattr(recorder.time, "time", lambda: clock[0])
+    r = Recorder.__new__(Recorder)
+    r._sent = {}
+    ok = r.mark_sent("get_map")
+    ok.release()                                        # it went
+    assert r._marks == {}
+    clock[0] += 5
+    bad = r.mark_sent("get_map")
+    bad()
+    assert r._sent["get_map"] == 1000.0                 # the sent one stands
+    ok()                                                # a stale undo after release does nothing
+    assert r._sent["get_map"] == 1000.0 and r._marks == {}
+
+
+@arun
+async def test_a_successful_send_through_the_link_releases_its_mark(rig):
+    from app.recorder import Recorder
+    r = Recorder.__new__(Recorder)
+    r._sent = {}
+    lk, cl, ad, *_ = await rig()
+    lk.mark_sent = r.mark_sent
+    await lk.aread("get_map")
+    await lk.acommand("pause", {})
+    assert r._marks == {}
+    ad.fail_after = len(ad.writes)
+    with pytest.raises(ConnectionError):
+        await lk.aread("get_map")
+    assert r._marks == {} and "get_map" in r._sent       # the failed one was taken back to the earlier send's mark
+
+
+@arun
+async def test_a_wifi_ask_is_timed_and_placed_from_when_it_goes_out_not_when_it_queued(rig, tmp_path, monkeypatch):
+    from app import recorder
+    lk, cl, ad, *_ = await rig()
+    r = _wifi_recorder(lk, tmp_path)
+    clock = [1000.0]
+    monkeypatch.setattr(recorder.time, "time", lambda: clock[0])
+    first, release = await _hold_the_write_lock(ad, lk)
+    ask = asyncio.create_task(r._poll_wifi(1000.0))
+    await asyncio.sleep(0.05)
+    clock[0], r.t = 1020.0, {"x": 9.0, "y": 9.0}         # 20 s queued, and the robot has moved
+    release.set()
+    await first
+    await ask
+    assert r._wifi_waiting == (1020.0, 9.0, 9.0) and r._wifi_asked == 1020.0

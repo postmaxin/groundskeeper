@@ -333,7 +333,8 @@ class Recorder:
         """The panel is about to send `cmd` (RobotLink calls this before every send): its echo is ours. Returns an undo
         for a send that fails: it takes back only this call's mark (and the credit of a COUNTED_OWN command), never one
         made by an overlapping send of the same command, nor one already taken back (marks of a command are a chain: a
-        failed one is cut out and the next one inherits what it had put back)."""
+        failed one is cut out and the next one inherits what it had put back). `undo.release()` ends the chain entry of a
+        send that went, so nothing is kept for it."""
         now = time.time()
         with self.__dict__.setdefault("_own_lock", threading.Lock()):
             chain = self.__dict__.setdefault("_marks", {}).setdefault(cmd, [])
@@ -360,8 +361,13 @@ class Recorder:
                 log.info("own-echo matching: %s", self.own_echo_stats())
             self._own_flush()
 
+        done = []
+
         def undo() -> None:
             with self._own_lock:
+                if done:
+                    return                             # already taken back or released: not another send's mark
+                done.append(1)
                 if mark in chain:
                     i = chain.index(mark)
                     chain.pop(i)
@@ -388,6 +394,16 @@ class Recorder:
                     st["hist"].clear()        # nothing has judged since: the trust the reset threw away comes back
                     st["hist"].extend(was[1])
                     st["trusted"] = was[2]
+        def release() -> None:
+            """The send went (or may have): its mark stands, and later marks stand on it."""
+            with self._own_lock:
+                if not done:
+                    done.append(1)
+                    if mark in chain:
+                        chain.remove(mark)
+                    if not chain:
+                        self._marks.pop(cmd, None)
+        undo.release = release
         return undo
 
     def own_echo(self, name: str, ts: float, data) -> bool:
@@ -1278,16 +1294,19 @@ class Recorder:
         # never within WIFI_DUP_S of the last answer: anything arriving then is that answer's repeat, not ours
         if (w is None and self.can_read() and now - self._wifi_asked >= WIFI_POLL_S
                 and now - self._wifi_answer_at >= WIFI_DUP_S):
-            ask = (now, self.t.get("x"), self.t.get("y"))
-            armed = []
+            t0, armed = time.time(), []
 
             def arm() -> None:
+                nonlocal ask
                 # Waiting is set when the request is about to go (after any wait for BLE's write lock, so an answer
                 # that lands while it is queued is not taken for this ask's), and before it is written: over BLE the
                 # answer can be handled before the send returns (as with a request's future).
-                self._wifi_waiting = ask
+                at = now + (time.time() - t0)          # the time and place it goes out, not when it queued
+                self._wifi_waiting = ask = (at, self.t.get("x"), self.t.get("y"))
+                self._wifi_asked = at
                 s["asked"] += 1
                 armed.append(1)
+            ask = None
             try:
                 self._sent["get_wifi_list"] = self._wifi_asked = now
                 await self._send_read("get_wifi_list", before=arm)
