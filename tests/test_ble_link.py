@@ -1029,3 +1029,30 @@ async def test_a_wifi_ask_queued_when_the_survey_ends_is_never_sent(rig, tmp_pat
     await first
     await ask
     assert _topics(ad) == ["get_map"] and r._wifi_waiting is None and s["asked"] == 0
+
+
+def test_equal_stamps_are_told_apart_when_three_overlapping_sends_fail_in_any_order(monkeypatch):
+    from app import recorder
+    from app.recorder import Recorder
+    monkeypatch.setattr(recorder.time, "time", lambda: 1000.0)       # a coarse clock: every mark has one stamp
+    for order in ((2, 0, 1), (0, 1, 2), (1, 2, 0)):
+        r = Recorder.__new__(Recorder)
+        r._sent = {}
+        undos = [r.mark_sent("get_wifi_list") for _ in range(3)]
+        for i in order:
+            undos[i]()
+        assert r._sent == {} and r._marks == {}, order
+
+
+@arun
+async def test_a_wifi_ask_whose_cooldown_ended_while_queued_is_not_sent(rig, tmp_path):
+    lk, cl, ad, *_ = await rig()
+    r = _wifi_recorder(lk, tmp_path)
+    first, release = await _hold_the_write_lock(ad, lk)
+    ask = asyncio.create_task(r._poll_wifi(1000.0))
+    await asyncio.sleep(0.05)
+    r._wifi_answer_at = 999.0                            # an older answer landed meanwhile: its repeats are not ours
+    release.set()
+    await first
+    await ask
+    assert _topics(ad) == ["get_map"] and r._wifi_waiting is None and r.wifi_survey["asked"] == 0

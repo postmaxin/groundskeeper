@@ -137,8 +137,8 @@ def _ota_text(v, limit: int) -> str | None:
     v = "".join(ch for ch in v[:limit * 4] if ch.isprintable()).strip()[:limit]     # never scan a huge string whole
     return v or None
 
-class _SurveyOver(Exception):
-    """A queued Wi-Fi ask found its survey ended before it could go out."""
+class _AskSkipped(Exception):
+    """A queued Wi-Fi ask found, before it could go out, that it should not (survey ended, or an answer just came)."""
 
 
 class Recorder:
@@ -372,8 +372,8 @@ class Recorder:
                 if done:
                     return                             # already taken back or released: not another send's mark
                 done.append(1)
-                if mark in chain:
-                    i = chain.index(mark)
+                i = next((k for k, m in enumerate(chain) if m is mark), None)  # by identity: equal stamps compare equal
+                if i is not None:
                     chain.pop(i)
                     if i < len(chain):
                         if chain[i][0] == mark[1]:     # a later send's mark stood on this one: it stands on what
@@ -404,8 +404,7 @@ class Recorder:
             with self._own_lock:
                 if not done:
                     done.append(1)
-                    if mark in chain:
-                        chain.remove(mark)
+                    chain[:] = [m for m in chain if m is not mark]
                     if not chain:
                         self._marks.pop(cmd, None)
         undo.release = release
@@ -496,7 +495,8 @@ class Recorder:
             # that lands meanwhile answers something older, not this read.
             for n in names:
                 self._pending.setdefault(n, []).append(fut)
-            self._sent[cmd] = time.time()
+            if self.link is None:                  # with a link its send-specific mark (mark_sent) stands
+                self._sent[cmd] = time.time()
         try:
             await self._send_read(cmd, payload, before=arm)
             return await asyncio.wait_for(fut, timeout)
@@ -1304,21 +1304,25 @@ class Recorder:
             def arm() -> None:
                 nonlocal ask
                 if self.wifi_survey is not s or not self._surveying():
-                    raise _SurveyOver()                # the survey ended while this waited: nothing goes out for it
+                    raise _AskSkipped()                # the survey ended while this waited: nothing goes out for it
+                waited = time.time() - t0              # the time and place it goes out, not when it queued;
+                at = now + waited if waited >= 1 else now   # under 1 s is clock noise, not a queue
+                if at - self._wifi_answer_at < WIFI_DUP_S:
+                    raise _AskSkipped()                # an answer landed meanwhile: this one would read as its repeat
                 # Waiting is set when the request is about to go (after any wait for BLE's write lock, so an answer
                 # that lands while it is queued is not taken for this ask's), and before it is written: over BLE the
                 # answer can be handled before the send returns (as with a request's future).
-                waited = time.time() - t0              # the time and place it goes out, not when it queued;
-                at = now + waited if waited >= 1 else now   # under 1 s is clock noise, not a queue
                 self._wifi_waiting = ask = (at, self.t.get("x"), self.t.get("y"))
                 self._wifi_asked = at
                 s["asked"] += 1
                 armed.append(1)
             ask = None
             try:
-                self._sent["get_wifi_list"] = self._wifi_asked = now
+                self._wifi_asked = now
+                if self.link is None:                  # with a link its send-specific mark (mark_sent) stands
+                    self._sent["get_wifi_list"] = now
                 await self._send_read("get_wifi_list", before=arm)
-            except _SurveyOver:
+            except _AskSkipped:
                 pass
             except Exception as exc:
                 # Taken back only if this ask is still open: an answered or timed-out one is already counted, and
