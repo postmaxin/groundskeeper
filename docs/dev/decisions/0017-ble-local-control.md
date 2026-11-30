@@ -43,8 +43,9 @@ guard, interlock and command check applies unchanged. There is no second doorway
   would take, the Controller holds the BLE write lock (the send slot) while it reads the context, runs its checks
   and sends. A run command that reaches the BLE link without the slot finds it free and goes at once, or is
   refused with nothing written (`BleBusy`); it is never queued. Control, a map write in progress and the
-  `ble_enabled` setting are also asked again right before the first chunk. A send cancelled while it goes out is
-  audited as possibly delivered.
+  `ble_enabled` setting are also asked again right before the first chunk. A send that times out, is cancelled
+  while it goes out, or fails after its first chunk is audited as possibly delivered, and the link takes nothing more
+  until it is connected again (the robot may hold part of that message).
 - No real robot data, keys or pairing secrets in code, docs or tests.
 - No code is written, and none of the framing is trusted, until the framing captures below are done. Map writes
   need the later write captures too.

@@ -1323,11 +1323,14 @@ class Recorder:
         s[f"gap_s_{k}"] += gap
         s[f"gap_max_{k}"] = max(s[f"gap_max_{k}"], gap)
 
-    async def _poll_wifi(self, now: float) -> None:
+    async def _poll_wifi(self) -> None:
         """While a surveyed run moves: ask for the Wi-Fi list every WIFI_POLL_S, never with an ask still out (a slow
-        robot is not given more scans to do), and count the moving time the test is judged on."""
+        robot is not given more scans to do), and count the moving time the test is judged on. Every time here is read
+        from time.time(), the clock each message's receive time comes from: this tick's (read here, not by the poll
+        before its other reads) and the ask's (read as it goes out), so an ask and its answer compare on one clock."""
         if not self._surveying():
             return
+        now = time.time()
         s = self.wifi_survey
         if s is None:
             s = self.wifi_survey = {"asked": 0, "answered": 0, "unanswered": 0, "late": 0, "repeats": 0,
@@ -1346,14 +1349,13 @@ class Recorder:
         # never within WIFI_DUP_S of the last answer: anything arriving then is that answer's repeat, not ours
         if (w is None and self.can_read() and now - self._wifi_asked >= WIFI_POLL_S
                 and now - self._wifi_answer_at >= WIFI_DUP_S):
-            t0, armed = time.time(), []
+            armed = []
 
             def arm() -> None:
                 nonlocal ask
                 if self.wifi_survey is not s or not self._surveying():
                     raise _AskSkipped()                # the survey ended while this waited: nothing goes out for it
-                waited = time.time() - t0              # the time and place it goes out, not when it queued;
-                at = now + waited if waited >= 1 else now   # under 1 s is clock noise, not a queue
+                at = time.time()                       # the time and place it goes out, not when it queued
                 if at - self._wifi_answer_at < WIFI_DUP_S:
                     raise _AskSkipped()                # an answer landed meanwhile: this one would read as its repeat
                 # Waiting is set when the request is about to go (after any wait for BLE's write lock, so an answer
@@ -1385,6 +1387,10 @@ class Recorder:
         same name heard twice (several access points or bands) keeps its strongest signal."""
         s, w = self.wifi_survey, self._wifi_waiting
         if s is None:
+            return
+        if w is not None and ts < w[0]:
+            # Received before our ask went out (handled later, from the queue): an answer to something older. It is
+            # not ours, leaves our ask open, and is not the answer a quick one of ours would be the repeat of.
             return
         if ts - self._wifi_answer_at < WIFI_DUP_S:
             s["repeats"] += 1
@@ -1513,7 +1519,7 @@ class Recorder:
             elif self.plan_at > self.activity_at:
                 self._plan_silent = False
             try:
-                await self._poll_wifi(now)
+                await self._poll_wifi()
             except Exception:
                 log.exception("Wi-Fi survey poll failed")
             interval = self.cfg.poll_active_s if self.run_id else self.cfg.poll_idle_s

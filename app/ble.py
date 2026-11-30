@@ -38,7 +38,8 @@ SEND_TIMEOUT_S = 5.0     # for all of one message's writes together: the awaitin
 
 
 class DeliveryUncertain(ConnectionError):
-    """A write timed out: the message may still reach the robot, so RobotLink keeps its own-send mark."""
+    """A write timed out, or failed after its first chunk: the message may still reach the robot, so RobotLink keeps
+    its own-send mark, and the link takes nothing more until it is connected again."""
 
 
 class BleAdapter(abc.ABC):
@@ -98,7 +99,7 @@ class BleTransport:
         self.published = 0
         self.error = ""
         self._bound_sn: str | None = None    # the robot this link was made for; a different selected serial is no link
-        self._uncertain = False              # a write timed out: it may be part on the air, so no send until reconnect
+        self._uncertain = False              # a write timed out or broke off: part may be out, no send until reconnect
         self._reasm = ble_packet.Reassembler()
         self._rlock = threading.Lock()   # the Reassembler is fed from the adapter's thread
         self._wlock = asyncio.Lock()     # one message's chunks are written without another's between them
@@ -197,8 +198,9 @@ class BleTransport:
                 raise ConnectionError(f"BLE is {self.state}")
             if recheck is not None:
                 recheck()                # e.g. Control or Bluetooth switched off while this send waited for the lock
+            done = [0]                   # chunks written so far
             try:
-                await asyncio.wait_for(self._write_all(chunks), SEND_TIMEOUT_S)   # the whole message, not each chunk
+                await asyncio.wait_for(self._write_all(chunks, done), SEND_TIMEOUT_S)   # the whole message at once
             except asyncio.CancelledError:
                 self._uncertain = True   # the caller gave up mid-write: part may be out, so nothing follows it
                 raise
@@ -206,12 +208,17 @@ class BleTransport:
                 self._uncertain = True   # part or all may be out: no other message follows it on this link
                 raise DeliveryUncertain("BLE write timed out; the message may or may not have been delivered") from exc
             except Exception as exc:
+                if done[0]:              # failed after a chunk went: the robot holds part of it, the rest may be out
+                    self._uncertain = True
+                    raise DeliveryUncertain(f"BLE write failed part-way ({done[0]} of {len(chunks)} chunks went); "
+                                            "the message may or may not have been delivered") from exc
                 raise ConnectionError(f"BLE write failed: {exc}") from exc
         self.published += 1
 
-    async def _write_all(self, chunks: list[bytes]) -> None:
+    async def _write_all(self, chunks: list[bytes], done: list[int]) -> None:
         for chunk in chunks:
             await self.adapter.write(chunk)
+            done[0] += 1
 
     # -- in ----------------------------------------------------------------------------------------------------------
     def _notified(self, raw: bytes) -> None:
