@@ -6,12 +6,34 @@ from fastapi import HTTPException
 
 from app import coverage, main
 from app import recorder as rec_mod
-from app.recorder import GAP_S, WIFI_POLL_S, WIFI_TEST_MIN_S, WIFI_TIMEOUT_S, Recorder
+from app.recorder import GAP_S, WIFI_FRESH_S, WIFI_POLL_S, WIFI_TEST_MIN_S, WIFI_TIMEOUT_S, Recorder
 from app.runs import RunStats
 from app.store import Store
 from app.commands import check_read_only
 
 from .test_settings_api import fake_request
+
+
+class Clock:
+    """A synthetic time.time() that moves on by STEP at every read, as a fine-grained clock does. The survey reads its
+    times (tick, ask, answer) from time.time(); a time mixed in from another clock, or one read at the wrong moment,
+    then shows on every platform, not only where the real clock is fine-grained (#110)."""
+    STEP = 0.001
+
+    def __init__(self, t: float = 0.0):
+        self.t = t
+
+    def __call__(self) -> float:
+        self.t += self.STEP
+        return self.t
+
+
+CLOCK = Clock()
+
+
+@pytest.fixture(autouse=True)
+def _one_clock(monkeypatch):
+    monkeypatch.setattr(rec_mod.time, "time", CLOCK)
 
 
 class FakeTransport:
@@ -39,13 +61,15 @@ def reply(*nets, state=0):
 
 
 def poll(r, now):
-    asyncio.run(r._poll_wifi(now))       # async since the send is awaited (it may go by BLE)
+    CLOCK.t = now
+    asyncio.run(r._poll_wifi())          # async since the send is awaited (it may go by BLE)
 
 
 def tick(r, t0, t1):
     async def go():
         for now in range(int(t0), int(t1)):
-            await r._poll_wifi(float(now))
+            CLOCK.t = float(now)
+            await r._poll_wifi()
     asyncio.run(go())
 
 
@@ -76,7 +100,7 @@ def test_one_ask_at_a_time_and_each_network_stored_mid_scan(tmp_path):
     r.t, r.update_at = {"x": 3.0, "y": 2.0}, 1004.0
     r._on_wifi(reply(("Home", 62, False), ("Home", 40, True), ("Next door", 30, False), ("", 90, False)), 1004.4)
     s = r.wifi_survey
-    assert s["answered"] == 1 and s["reply_s"] == [pytest.approx(4.4)] and s["scans"] == 1
+    assert s["answered"] == 1 and s["reply_s"] == [pytest.approx(4.4, abs=0.01)] and s["scans"] == 1
     nets = {n["name"]: n for n in st.wifi_networks(0)}
     assert set(nets) == {"Home", "Next door"}                       # hidden networks are left out
     assert nets["Home"]["avg"] == 62 and nets["Home"]["saved"]      # strongest of the same name, saved if any was
@@ -89,7 +113,7 @@ def test_an_unanswered_ask_times_out_before_the_next(tmp_path):
     st = Store(str(tmp_path))
     r = bare(st, st.start_run(1000, 5, None))
     st.set_setting("wifi_survey", "on")
-    tick(r, 1000, 1000 + WIFI_TIMEOUT_S + 1)
+    tick(r, 1000, 1000 + WIFI_TIMEOUT_S + 2)                       # timed from when it went, a hair after its tick
     assert r.transport.sent == ["get_wifi_list"] * 2 and r.wifi_survey["unanswered"] == 1
 
 
@@ -117,7 +141,8 @@ def test_late_and_repeated_answers_are_counted_not_placed(tmp_path):
     r._on_wifi(reply(("Home", 62, False)), 1040.0)                  # 40 s later: the robot has moved on
     r._on_wifi(reply(("Home", 62, False)), 1040.1)                  # the same answer again
     s = r.wifi_survey
-    assert (s["answered"], s["late"], s["repeats"], s["scans"]) == (1, 1, 1, 0) and s["reply_s"] == [40.0]
+    assert (s["answered"], s["late"], s["repeats"], s["scans"]) == (1, 1, 1, 0)
+    assert s["reply_s"] == [pytest.approx(40.0, abs=0.01)]
     tick(r, 1040, 1100)                                             # the next ask goes out once the last is answered
     assert r.transport.sent == ["get_wifi_list"] * 2
 
@@ -284,3 +309,61 @@ def test_a_survey_cut_off_by_a_restart_and_never_joined_is_still_reported(tmp_pa
     r._settle_old_surveys(2000 + PAUSE_CAP_S + 10)
     ev = next(e for e in st.events(20) if e["kind"] == "wifi_survey")
     assert f"run {rid}" in ev["detail"] and "3 answers" in ev["detail"] and st.setting(f"wifi_survey_run:{rid}") is None
+
+
+class SlowLink:
+    """A link whose read waits `wait` s (as for BLE's write lock) while the robot moves to `to`, then goes out."""
+
+    def __init__(self, r, wait, to, during=None):
+        self.r, self.wait, self.to, self.during = r, wait, to, during
+
+    def read_route(self):
+        return "ble"
+
+    async def aread(self, cmd, payload=None, before=None):
+        if self.during:
+            self.during()
+        CLOCK.t += self.wait
+        self.r.t = self.to
+        before()
+        self.r.transport.sent.append(cmd)
+        return "ble"
+
+
+def test_an_ask_is_timed_and_placed_from_when_it_goes_out_after_delays_before_and_inside_the_poll(tmp_path):
+    """#110: the poll's plan-status read comes before this one in the same tick, and a BLE read can wait for the
+    write lock inside it. The ask is dated when it goes out, so a quick answer is placed, not counted late."""
+    st = Store(str(tmp_path))
+    r = bare(st, st.start_run(1000, 5, None))
+    st.set_setting("wifi_survey", "on")
+    r.link = SlowLink(r, 6, {"x": 5.0, "y": 2.0})
+    CLOCK.t = 1005.0                                                # the poll ticked at 1000; its plan read took 5 s
+    asyncio.run(r._poll_wifi())
+    went = r._wifi_waiting[0]
+    assert went == pytest.approx(1011, abs=0.01) and r._wifi_asked == went
+    r.t, r.update_at = {"x": 7.0, "y": 2.0}, 1020.0
+    r._on_wifi(reply(("Home", 62, False)), went + WIFI_FRESH_S - 1)
+    s = r.wifi_survey
+    assert (s["answered"], s["late"], s["scans"]) == (1, 0, 1)
+    assert s["reply_s"] == [pytest.approx(WIFI_FRESH_S - 1)]
+    assert st.wifi_points(0, "Home") == [{"x": 6.0, "y": 2.0, "signal": 62.0}]   # between where it went and the answer
+
+
+def test_an_answer_received_before_the_ask_went_out_is_not_its_answer(tmp_path):
+    """#110: a reply received while the ask waited to go out, and handled from the queue only after it went, answers
+    something older. The ask stays open, and its own quick answer is neither taken for a repeat nor lost."""
+    st = Store(str(tmp_path))
+    r = bare(st, st.start_run(1000, 5, None))
+    st.set_setting("wifi_survey", "on")
+    received = []
+    r.link = SlowLink(r, 2, {"x": 1.0, "y": 2.0}, during=lambda: received.append(rec_mod.time.time()))
+    CLOCK.t = 1000.0
+    asyncio.run(r._poll_wifi())
+    went = r._wifi_waiting[0]
+    r.update_at = went + 1
+    r._on_wifi(reply(("Old", 50, False)), received[0])             # the stale one, handled after the ask went
+    s = r.wifi_survey
+    assert r._wifi_waiting is not None and (s["answered"], s["repeats"], s["scans"]) == (0, 0, 0)
+    r._on_wifi(reply(("Home", 62, False)), went + 1)                # within WIFI_DUP_S of the stale one
+    assert (s["answered"], s["repeats"], s["scans"]) == (1, 0, 1) and s["reply_s"] == [pytest.approx(1)]
+    assert r._wifi_waiting is None and {n["name"] for n in st.wifi_networks(0)} == {"Home"}

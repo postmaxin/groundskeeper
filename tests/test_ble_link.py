@@ -129,6 +129,23 @@ async def test_a_long_command_is_chunked_with_the_codec_at_the_adapters_mtu(rig)
 
 
 @arun
+async def test_a_write_that_fails_after_its_first_chunk_may_have_gone_and_stops_the_link(rig):
+    lk, cl, ad, _, marked = await rig()
+    ad._mtu, ad.fail_after = 130, 1                      # many chunks; the second one fails
+    with pytest.raises(ble.DeliveryUncertain):
+        await lk.acommand("start_plan", {"id": 12345, "note": "z" * 50})
+    assert len(ad.writes) == 1 and marked == ["start_plan"]             # part went: its echo is still ours
+    assert lk.ble.connected is False and lk.read_route() is None        # nothing follows it until a reconnect
+    ad.fail_after = None
+    await lk.ble.connect("Yarbo-test")
+    assert lk.ble.connected is True
+    ad.fail_after = len(ad.writes)                      # fails on the first chunk: nothing went, an ordinary failure
+    with pytest.raises(ConnectionError) as err:
+        await lk.acommand("pause", {})
+    assert not isinstance(err.value, ble.DeliveryUncertain) and lk.ble.connected is True
+
+
+@arun
 async def test_nothing_goes_by_ble_with_the_setting_off_which_is_the_default(rig):
     lk, cl, ad, *_ = await rig(enabled=False)
     for send in (lambda: lk.acommand("pause", {}), lambda: lk.aread("get_map")):
@@ -850,8 +867,13 @@ async def test_a_queued_read_that_is_refused_leaves_no_waiter(rig):
     assert r.reads_sent == 0
 
 
-def _wifi_recorder(lk, tmp_path):
+def _wifi_recorder(lk, tmp_path, monkeypatch):
+    """With the survey's one clock (time.time(), as messages are received by) synthetic and moving on at every read."""
+    from app import recorder
     from app.store import Store
+    from tests.test_wifi_survey import Clock
+    clock = Clock(1000.0)
+    monkeypatch.setattr(recorder.time, "time", clock)
     r = _bare_recorder(lk)
     r.store, r.run_id, r.t, r.update_at = Store(str(tmp_path)), 1, {"x": 1.0, "y": 2.0}, 0.0
     r.wifi_survey, r._wifi_asked, r._wifi_waiting, r._wifi_answer_at = None, 0.0, None, 0.0
@@ -863,11 +885,11 @@ def _wifi_recorder(lk, tmp_path):
 
 
 @arun
-async def test_a_wifi_ask_waits_only_once_it_goes_out_and_a_failed_one_is_taken_back(rig, tmp_path):
+async def test_a_wifi_ask_waits_only_once_it_goes_out_and_a_failed_one_is_taken_back(rig, tmp_path, monkeypatch):
     lk, cl, ad, *_ = await rig()
-    r = _wifi_recorder(lk, tmp_path)
+    r = _wifi_recorder(lk, tmp_path, monkeypatch)
     first, release = await _hold_the_write_lock(ad, lk)
-    ask = asyncio.create_task(r._poll_wifi(1000.0))
+    ask = asyncio.create_task(r._poll_wifi())
     await asyncio.sleep(0.05)
     assert r._wifi_waiting is None and r.wifi_survey["asked"] == 0     # queued: not yet an ask
 
@@ -881,17 +903,17 @@ async def test_a_wifi_ask_waits_only_once_it_goes_out_and_a_failed_one_is_taken_
 
 
 @arun
-async def test_a_failed_wifi_send_does_not_unask_one_that_was_already_answered(rig, tmp_path):
+async def test_a_failed_wifi_send_does_not_unask_one_that_was_already_answered(rig, tmp_path, monkeypatch):
     lk, cl, ad, *_ = await rig()
-    r = _wifi_recorder(lk, tmp_path)
+    r = _wifi_recorder(lk, tmp_path, monkeypatch)
     real = ad.write
 
     async def answered_then_fails(data):
-        r._on_wifi({"topic": "get_wifi_list", "state": 0, "data": {"wifi_list": []}}, 1000.5)   # answered mid-send
+        r._on_wifi({"topic": "get_wifi_list", "state": 0, "data": {"wifi_list": []}}, time.time())   # answered mid-send
         raise OSError("link lost")
 
     ad.write = answered_then_fails
-    await r._poll_wifi(1000.0)
+    await r._poll_wifi()
     ad.write = real
     s = r.wifi_survey
     assert s["asked"] == 1 and s["answered"] == 1                      # answered never exceeds asked
@@ -900,28 +922,28 @@ async def test_a_failed_wifi_send_does_not_unask_one_that_was_already_answered(r
 @arun
 async def test_an_uncertain_wifi_delivery_keeps_waiting_for_its_answer(rig, tmp_path, monkeypatch):
     lk, cl, ad, *_ = await rig()
-    r = _wifi_recorder(lk, tmp_path)
+    r = _wifi_recorder(lk, tmp_path, monkeypatch)
     monkeypatch.setattr(ble, "SEND_TIMEOUT_S", 0.05)
 
     async def hang(data):
         await asyncio.sleep(5)
 
     ad.write = hang
-    await r._poll_wifi(1000.0)
+    await r._poll_wifi()
     assert r._wifi_waiting is not None and r.wifi_survey["asked"] == 1  # it may still be answered
-    r._on_wifi({"topic": "get_wifi_list", "state": 0, "data": {"wifi_list": []}}, 1001.0)
+    r._on_wifi({"topic": "get_wifi_list", "state": 0, "data": {"wifi_list": []}}, time.time())
     s = r.wifi_survey
     assert s["answered"] == 1 and s["answered"] <= s["asked"]
 
 
 @arun
-async def test_a_wifi_ask_refused_while_queued_is_never_counted(rig, tmp_path):
+async def test_a_wifi_ask_refused_while_queued_is_never_counted(rig, tmp_path, monkeypatch):
     lk, cl, ad, *_ = await rig()
-    r = _wifi_recorder(lk, tmp_path)
+    r = _wifi_recorder(lk, tmp_path, monkeypatch)
     lk.ble_enabled = lambda: False                       # off before it can go: the route is gone at once
     cl.state, cl.connected = "signed out", False
     r.can_read = lambda: True
-    await r._poll_wifi(1000.0)
+    await r._poll_wifi()
     assert r._wifi_waiting is None and r.wifi_survey["asked"] == 0
 
 
@@ -989,19 +1011,20 @@ async def test_a_successful_send_through_the_link_releases_its_mark(rig):
 
 @arun
 async def test_a_wifi_ask_is_timed_and_placed_from_when_it_goes_out_not_when_it_queued(rig, tmp_path, monkeypatch):
-    from app import recorder
     lk, cl, ad, *_ = await rig()
-    r = _wifi_recorder(lk, tmp_path)
-    clock = [1000.0]
-    monkeypatch.setattr(recorder.time, "time", lambda: clock[0])
+    r = _wifi_recorder(lk, tmp_path, monkeypatch)
     first, release = await _hold_the_write_lock(ad, lk)
-    ask = asyncio.create_task(r._poll_wifi(1000.0))
+    ask = asyncio.create_task(r._poll_wifi())
     await asyncio.sleep(0.05)
-    clock[0], r.t = 1020.0, {"x": 9.0, "y": 9.0}         # 20 s queued, and the robot has moved
+    time.time.t, r.t = 1020.0, {"x": 9.0, "y": 9.0}     # 20 s queued, and the robot has moved
     release.set()
     await first
     await ask
-    assert r._wifi_waiting == (1020.0, 9.0, 9.0) and r._wifi_asked == 1020.0
+    went = r._wifi_waiting[0]
+    assert went == pytest.approx(1020.0, abs=0.01) and r._wifi_waiting[1:] == (9.0, 9.0) and r._wifi_asked == went
+    r.update_at = time.time()
+    r._on_wifi({"topic": "get_wifi_list", "state": 0, "data": {"wifi_list": []}}, went + 2)
+    assert r.wifi_survey["reply_s"] == [pytest.approx(2)] and r.wifi_survey["late"] == 0
 
 
 def test_an_older_failed_mark_does_not_erase_an_intervening_successful_send(monkeypatch):
@@ -1022,11 +1045,11 @@ def test_an_older_failed_mark_does_not_erase_an_intervening_successful_send(monk
 
 
 @arun
-async def test_a_wifi_ask_queued_when_the_survey_ends_is_never_sent(rig, tmp_path):
+async def test_a_wifi_ask_queued_when_the_survey_ends_is_never_sent(rig, tmp_path, monkeypatch):
     lk, cl, ad, *_ = await rig()
-    r = _wifi_recorder(lk, tmp_path)
+    r = _wifi_recorder(lk, tmp_path, monkeypatch)
     first, release = await _hold_the_write_lock(ad, lk)
-    ask = asyncio.create_task(r._poll_wifi(1000.0))
+    ask = asyncio.create_task(r._poll_wifi())
     await asyncio.sleep(0.05)
     s = r.wifi_survey
     r.wifi_survey, r._wifi_waiting = None, None          # the run ended: _finish_wifi_survey
@@ -1051,13 +1074,13 @@ def test_equal_stamps_are_told_apart_when_three_overlapping_sends_fail_in_any_or
 
 
 @arun
-async def test_a_wifi_ask_whose_cooldown_ended_while_queued_is_not_sent(rig, tmp_path):
+async def test_a_wifi_ask_whose_cooldown_ended_while_queued_is_not_sent(rig, tmp_path, monkeypatch):
     lk, cl, ad, *_ = await rig()
-    r = _wifi_recorder(lk, tmp_path)
+    r = _wifi_recorder(lk, tmp_path, monkeypatch)
     first, release = await _hold_the_write_lock(ad, lk)
-    ask = asyncio.create_task(r._poll_wifi(1000.0))
+    ask = asyncio.create_task(r._poll_wifi())
     await asyncio.sleep(0.05)
-    r._wifi_answer_at = 999.0                            # an older answer landed meanwhile: its repeats are not ours
+    r._wifi_answer_at = time.time()                      # an older answer landed meanwhile: its repeats are not ours
     release.set()
     await first
     await ask
