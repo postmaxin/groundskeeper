@@ -4,9 +4,9 @@ USGS 3DEP's ImageServer (no key) returns a float32 GeoTIFF in WGS84 for a box: t
 earth from lidar in most of the US), heights in metres (NAVD88). It is fetched once for the robot's map plus a margin
 and kept in DATA_DIR/elevation/. Nothing here reaches the robot.
 
-How far to trust it: the lidar can be years old. Checked against a robot's RTK-fixed heights on one yard, after the
-constant offset (antenna height and datum) the ground differed by 0.35 m median, up to 1.5 m, with no horizontal shift
-fixing it (regrading since the survey); the robot's slope matched its tilt sensor (r 0.70) where the lidar's did not.
+How far to trust it: the lidar can be years old. Against a robot's RTK-fixed heights, after the constant offset
+(antenna height and datum) the ground can still differ by tens of centimetres, more in places, with no horizontal shift
+fixing it (regrading since the survey); the robot's slope can match its tilt sensor where the lidar's does not.
 
 Source "robot": a surface made from the robot's RTK-fixed heights (store.height_points: the telemetry column hgt,
 the one-a-minute raw snapshots before it), median per cell, small gaps filled, lightly smoothed. Its cells follow the

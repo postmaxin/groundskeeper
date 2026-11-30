@@ -23,7 +23,12 @@ sandbox.emergencyShown = () => sandbox.emergency;
 vm.createContext(sandbox);
 const sk = src.indexOf("function stateKnown("), skEnd = src.indexOf("\n}\n", sk) + 3;
 if (sk < 0) throw new Error("stateKnown not found in web/ops.js");
-vm.runInContext(`${NOT[0]}\n${src.slice(sk, skEnd)}\n${src.slice(at, end)}\nthis.controlCard = controlCard;`, sandbox);
+// HEAD_LABEL_NAME, planOption and planFitsHead: the plan list follows the attached head.
+const hl = src.indexOf("const HEAD_LABEL_NAME");
+const hlEnd = src.indexOf("\n}\n", src.indexOf("function planFitsHead(", hl)) + 3;
+if (hl < 0) throw new Error("HEAD_LABEL_NAME not found in web/ops.js");
+vm.runInContext(`${NOT[0]}\n${src.slice(hl, hlEnd)}\n${src.slice(sk, skEnd)}\n${src.slice(at, end)}\n` +
+  "this.controlCard = controlCard;", sandbox);
 
 const find = (n, test) => (n && test(n) ? [n] : []).concat(...((n && n.kids) || []).map((k) => find(k, test)));
 const keys = (card) => find(card, (n) => n.attrs && /^ctl-/.test(n.attrs["data-key"] || "")).map((n) => n.attrs["data-key"]);

@@ -26,6 +26,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 
 from . import areasettings
+from . import snowsettings
 from . import auth as auth_mod
 from . import oidc as oidc_mod
 from . import backups as backups_mod
@@ -597,9 +598,40 @@ async def plans(request: Request, fresh: bool = False):
             await r.reload_plans()
         except Exception as exc:
             raise HTTPException(503, f"the robot did not answer ({str(exc) or type(exc).__name__})")
-    areas = [{"id": a["id"], "name": a.get("name") or f"Area {a['id']}"}
-             for a in (r.map_raw or {}).get("areas") or [] if isinstance(a.get("id"), int)]
-    return {"plans": r.plans, "areas": areas, "blocked": _pathway_write_block(request)}
+    areas, sidewalks = _plan_features(r.map_raw)
+    return {"plans": _with_heads(r.plans, r.map_raw), "areas": areas, "sidewalks": sidewalks,
+            "blocked": _pathway_write_block(request)}
+
+
+def _plan_features(map_raw) -> tuple:
+    """What a plan can name, for the plan editor: the areas and the sidewalks (a sidewalk's id goes in a plan's areaIds
+    too), each with `labels` (head numbers, None where not known; control.area_labels) and `heads` (their names)."""
+    labels = control.area_labels(map_raw)
+
+    def row(f, kind):
+        lab = labels.get(f["id"])
+        return {"id": f["id"], "name": f.get("name") or f"{kind} {f['id']}", "labels": lab,
+                "heads": [control.AREA_LABELS.get(x, f"head {x}") for x in lab or []]}
+    areas = [row(a, "Area") for a in (map_raw or {}).get("areas") or []
+             if isinstance(a, dict) and type(a.get("id")) is int]
+    walks = [{**row(s, "Sidewalk"), "head_type": s.get("head_type")} for s in (map_raw or {}).get("sidewalks") or []
+             if isinstance(s, dict) and type(s.get("id")) is int]
+    return areas, walks
+
+
+def _with_heads(plans, map_raw) -> list:
+    """The robot's plans, each with `heads`: the heads its areas are labelled for (control.AREA_LABELS), and
+    `runs_with`: the heads it can start with, those every labelled feature carries (ADR 0015; null when none is
+    labelled), for the plan pickers. The stored plans are not changed."""
+    labels = control.area_labels(map_raw)
+    names = lambda xs: [control.AREA_LABELS.get(x, f"head {x}") for x in sorted(xs)]      # noqa: E731
+    out = []
+    for p in plans or []:
+        if isinstance(p, dict):
+            runs = control.plan_runs_with(p, labels)
+            out.append({**p, "heads": names(control.plan_heads(p, labels)),
+                        "runs_with": None if runs is None else names(runs)})
+    return out
 
 
 async def _save_plan(request: Request, body: dict, pid: int | None):
@@ -607,14 +639,40 @@ async def _save_plan(request: Request, body: dict, pid: int | None):
     if why:
         raise HTTPException(409, why)
     r = rec(request)
-    area_ids = [a.get("id") for a in (r.map_raw or {}).get("areas") or []]
     try:
-        return await mapwrite.write_plan(ops(request).map_writer, r.reload_plans, area_ids, body, pid,
-                                         check=lambda: _pathway_write_block(request))
+        return await mapwrite.write_plan(ops(request).map_writer, r.reload_plans, *_plan_inputs(r.map_raw, body, pid),
+                                         check=lambda: _pathway_write_block(request), **_plan_rules(r.map_raw))
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     except mapwrite.WriteRefused as exc:
         raise HTTPException(409, str(exc))
+
+
+def _plan_inputs(map_raw, body: dict, pid: int | None) -> tuple:
+    return [a.get("id") for a in (map_raw or {}).get("areas") or []], body, pid
+
+
+def _plan_rules(map_raw) -> dict:
+    """What mapwrite.plan_payload checks a plan against besides the areas: the same for a save and a check."""
+    areas, walks = _plan_features(map_raw)
+    return {"sidewalk_ids": control.sidewalk_ids(map_raw), "labels": control.area_labels(map_raw),
+            "names": {f["id"]: f["name"] for f in [*walks, *areas]}}
+
+
+@app.post("/api/plans/check")
+async def check_plan(request: Request, body: dict = Body(...)):
+    """Would this plan be saved? {id?, name, areaIds} -> {ok, why}: mapwrite.plan_payload with the same inputs as a save
+    (against the plans as last read), so the editor shows the server's reason and keeps no copy of the rules. Nothing
+    is sent to the robot, and map writing may be off: whether sending is allowed is the save's own check."""
+    r = rec(request)
+    pid = body.get("id")
+    if pid is not None and (type(pid) is not int):
+        raise HTTPException(400, "id is a plan id (a whole number) or left out for a new plan")
+    try:
+        mapwrite.plan_payload(r.plans or [], *_plan_inputs(r.map_raw, body, pid), **_plan_rules(r.map_raw))
+    except ValueError as exc:
+        return {"ok": False, "why": str(exc)}
+    return {"ok": True, "why": None}
 
 
 @app.post("/api/plans/{pid}/preview")
@@ -1119,6 +1177,36 @@ async def deadend_settings(request: Request, did: int):
             "blocked": _pathway_write_block(request) or (f"the robot's settings lack {', '.join(missing)}" if missing else None)}
 
 
+@app.get("/api/snow-settings/{kind}/{fid}")
+async def snow_settings(request: Request, kind: str, fid: int):
+    """A snow blower area's, pathway's or sidewalk's settings as the robot has them, read only (app.snowsettings).
+    Only for a feature the snow blower is used on: an area labelled for it, a sidewalk of head type 1, any pathway."""
+    if kind not in snowsettings.READS:
+        raise HTTPException(404, "snow settings are read for areas, pathways and sidewalks")
+    r = rec(request)
+    f = next((x for x in (r.map_raw or {}).get(kind) or [] if x.get("id") == fid), None)
+    if f is None:
+        raise HTTPException(404, f"no such {snowsettings.NOUN[kind]} on the robot")
+    if kind == "areas":
+        labels, err = await _area_labels(r, f)
+        if err:
+            raise HTTPException(503, err)
+        if not (isinstance(labels, list) and 1 in labels):
+            raise HTTPException(400, "this area is not for the snow blower (its heads are set in the app)")
+    if kind == "sidewalks" and f.get("head_type") != 1:
+        what = {4: "a patrol line", 99: "a path memory"}.get(f.get("head_type"), "not marked for the snow blower")
+        raise HTTPException(400, f"only a snow blower sidewalk has snow settings; this one is {what}")
+    try:
+        reply = await r.request_snow_params(snowsettings.READS[kind], fid)
+    except Exception as exc:
+        raise HTTPException(503, f"the robot did not answer ({str(exc) or type(exc).__name__})")
+    try:
+        record = snowsettings.record_of(reply, fid)
+    except snowsettings.SnowReadError as exc:
+        raise HTTPException(503, str(exc))
+    return snowsettings.view(kind, fid, f.get("name") or "", record)
+
+
 @app.put("/api/deadends/{did}/settings")
 async def put_deadend_settings(request: Request, did: int, body: dict = Body(...)):
     _robot_deadend(rec(request), did)
@@ -1427,7 +1515,7 @@ SETTINGS_DEFAULTS = {
     "webhook_url": None,
     "wifi_survey": "off",
     "robot_video_enabled": False,    # §13: the viewer's browser joins Agora; people only (POST /api/video/token)
-    "ble_enabled": False,            # ADR 0015: the optional Bluetooth route behind RobotLink; needs an adapter too
+    "ble_enabled": False,            # ADR 0017: the optional Bluetooth route behind RobotLink; needs an adapter too
     "metrics_enabled": False,        # #95: GET /api/metrics (Prometheus); people switch it on, tokens can't
 }
 
@@ -1897,7 +1985,8 @@ async def schedule(request: Request):
     o = ops(request)
     return {"windows": o.scheduler.windows(), "upcoming": o.scheduler.upcoming(datetime.now()),
             "pending": o.scheduler.pending(), "log": rec(request).store.schedule_log(50),
-            "plans": rec(request).plans, "robot_schedules": rec(request).robot_schedules}
+            "plans": _with_heads(rec(request).plans, rec(request).map_raw),
+            "robot_schedules": rec(request).robot_schedules}
 
 
 @app.put("/api/schedule/windows")

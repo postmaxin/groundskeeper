@@ -26,7 +26,12 @@ const sandbox = {
 vm.createContext(sandbox);
 const sk = src.indexOf("function stateKnown("), skEnd = src.indexOf("\n}\n", sk) + 3;
 if (sk < 0) throw new Error("stateKnown not found in web/ops.js");
-vm.runInContext(src.slice(sk, skEnd) + src.slice(at, end) + "\nthis.controlCard = controlCard;", sandbox);
+// HEAD_LABEL_NAME, planOption and planFitsHead: the plan list follows the attached head.
+const hl = src.indexOf("const HEAD_LABEL_NAME");
+const hlEnd = src.indexOf("\n}\n", src.indexOf("function planFitsHead(", hl)) + 3;
+if (hl < 0) throw new Error("HEAD_LABEL_NAME not found in web/ops.js");
+vm.runInContext(src.slice(hl, hlEnd) + src.slice(sk, skEnd) + src.slice(at, end) + "\nthis.controlCard = controlCard;",
+  sandbox);
 
 const find = (n, test) => (n && test(n) ? [n] : []).concat(...((n && n.kids) || []).map((k) => find(k, test)));
 const keyed = (card, key) => find(card, (n) => n.attrs && n.attrs["data-key"] === key)[0];
@@ -46,4 +51,23 @@ out.afterPick = opened.pop();
 sandbox.state.plansCache = [{ id: 1, name: "Mow All" }];
 start.attrs.onclick();
 out.planGone = opened.pop();
+// The plan list follows the attached head: with the snow blower on, the mow plans are not offered at all.
+const options = (c) => find(keyed(c, "ctl-plan"), (n) => n.tag === "option").map((n) => n.kids.join(""));
+const text = (n) => (typeof n === "string" ? n : ((n && n.kids) || []).map(text).join(""));
+sandbox.state.plansCache = [{ id: 1, name: "Mow All", heads: ["lawn mower"] },
+                            { id: 2, name: "Drive", heads: ["snow blower"] }, { id: 3, name: "Old", heads: [] }];
+const snow = { ...docked, robot: { head_type: 1 } };
+out.snowOptions = options(sandbox.controlCard(snow));
+out.mowerProOptions = options(sandbox.controlCard({ ...docked, robot: { head_type: 5 } }));
+out.unknownHeadOptions = options(sandbox.controlCard(docked));
+sandbox.state.plansCache = [{ id: 1, name: "Mow All", heads: ["lawn mower"] },
+                            { id: 4, name: "Mow Side", heads: ["lawn mower"] }];
+const none = sandbox.controlCard(snow);
+out.noneForHead = { picker: !!keyed(none, "ctl-plan"), start: !!keyed(none, "ctl-start_plan"), text: text(none) };
+// A plan mixing heads (runs_with empty) is offered for neither head; one with no labelled area for both.
+sandbox.state.plansCache = [{ id: 1, name: "Mow All", heads: ["lawn mower"], runs_with: ["lawn mower"] },
+                            { id: 3, name: "Both", heads: ["snow blower", "lawn mower"], runs_with: [] },
+                            { id: 5, name: "Unlabelled", heads: [], runs_with: null }];
+out.mixedSnow = options(sandbox.controlCard(snow));
+out.mixedMower = options(sandbox.controlCard({ ...docked, robot: { head_type: 3 } }));
 console.log(JSON.stringify(out));

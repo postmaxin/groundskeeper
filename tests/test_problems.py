@@ -159,7 +159,7 @@ def test_the_robots_stuck_flag_counts_when_the_wheels_stop_even_mid_plan():
 
 
 def test_the_dock_is_not_a_position_spot():
-    # run 4: 422 samples on the charger with RTK single and late corrections ranked the dock as a spot
+    # samples on the charger with RTK single and late corrections used to rank the dock as a spot
     dock = [{**MOW, "ts": i, "x": 1.0, "y": 1.0, "rtk_status": 1, "rtcm_age": -1, "speed_l": 0.0, "speed_r": 0.0,
              "planning": 0, "charging": 1} for i in range(60)]
     brk = [{**MOW, "ts": 100 + i, "x": 1.0, "y": 1.0, "rtk_status": 1, "speed_l": 0.0, "speed_r": 0.0,

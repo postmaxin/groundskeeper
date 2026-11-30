@@ -31,7 +31,8 @@ Plain, specific, and honest about what the panel can and cannot do. Real copy fr
 - Address the reader as **you**; the software is **the panel**; the machine is **the robot**.
 - Sentence case everywhere. Uppercase only in card labels (the `label` style).
 - No emoji, no exclamation marks, no jokes about blades.
-- Give real units: cm per pixel, %, min, m. "7.6 cm per pixel" beats "high resolution".
+- Give real units: cm per pixel, %, min, m. "7.6 cm per pixel" beats "high resolution". A space before a unit,
+  none before % ("15 cm", "72%"); the rest is in `docs/dev/ui-design.md` → Formats.
 - Anything that can move the robot says so plainly and asks for a typed ENABLE. Never imply the robot acts on its
   own judgement; say which rule or check let it start.
 - Use the panel's words: **control on / off**, **map writing**, **run rules**, **checks**, **held** (paused
@@ -77,9 +78,10 @@ theme; light follows the device or Settings → This panel → Theme.
   with a word, never colour alone. `ok` is also the primary button fill, with `on-accent` text.
 - **Charts:** neutral data uses `series-1` to `series-4`; an ordered scale uses `ramp-1` to `ramp-4`. Never draw a
   neutral measurement (satellites, voltage, temperature) in status colours.
-- **The map:** `area`, `nogo`, `novis`, `fence`, `road`, the `trk-*` track colours, `gap`, `offplan`, `edge` and
-  the `robot*` colours are fixed in both themes because they sit on the aerial photo. One colour, one meaning: a
-  shape never shares a colour with a measurement, and Live and Map Studio draw the same thing the same way.
+- **The map:** `area`, `nogo`, `novis`, `fence`, `road`, the `head-*` colours, the `trk-*` track colours, `gap`,
+  `offplan`, `edge` and the `robot*` colours are fixed in both themes because they sit on the aerial photo.
+  One colour, one meaning: a shape never shares a colour with a measurement, and Live and Map Studio draw the same
+  thing the same way.
 - **Focus:** a solid 2 px `info` outline, offset 2 px (inset 2 px inside tabs and icon buttons).
 
 ## Type
@@ -93,6 +95,9 @@ theme; light follows the device or Settings → This panel → Theme.
 - Uppercase only in `label`, with its 0.6 px tracking.
 
 ## Space, radius, borders
+
+The type, spacing and radius scales are CSS variables in `web/style.css`: `--fs-<style>` (for example `--fs-small`),
+`--space-<n>` and `--radius-<n>` / `--radius-pill`, kept equal to `tokens.json` by the guard tests.
 
 - The default gap between siblings is `space-8`. Cards sit `space-12` apart with `space-16` side padding, which is
   also the page gutter.

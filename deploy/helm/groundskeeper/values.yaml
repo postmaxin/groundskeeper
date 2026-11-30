@@ -21,6 +21,7 @@ pgid: 1000
 
 # Extra plain environment variables (e.g. defaults you would otherwise set in the UI).
 # A secret value (such as a Home Assistant token) belongs in envFrom -> a Secret, not here.
+# TZ sets the scheduler's clock (the container's is UTC), e.g. env: {TZ: America/Chicago}.
 env: {}
 # e.g.
 #   - secretRef:

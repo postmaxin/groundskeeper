@@ -371,7 +371,7 @@ def test_the_robots_repeated_pathway_copies_in_a_backup_do_not_block_the_check(t
     from app.backups import dedupe
     robot = BackupRobot(sample_map())
     backup = copy.deepcopy(robot.map)
-    for p in list(backup.get("pathways") or []):           # as in backups 4322 / 4354: same shape, new id
+    for p in list(backup.get("pathways") or []):           # as in the robot's backups: same shape, new id
         backup["pathways"].append(dict(copy.deepcopy(p), id=p["id"] + 700, start_id=0, end_id=0))
     assert len(dedupe(backup)["pathways"]) == len(robot.map["pathways"])
     _, b = _backups(robot, tmp_path)

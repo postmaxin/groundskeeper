@@ -1,6 +1,6 @@
 """Problem areas: where the robot has real trouble, by cause, from recorded runs.
 
-Built on the 2026-10-06 research (docs/dev/robot-states.md) and the first real mow:
+Built on the 2026-10-06 research (docs/dev/robot-states.md) and recorded mows:
 
 * stuck     — the robot's own stuck signals (planning_paused 6 while it sits paused, on_going_recharging -9, or
               StateMSG.stuck while not driving, for at least OWN_MIN_S), the panel's stall rule (mowing / between
@@ -9,15 +9,15 @@ Built on the 2026-10-06 research (docs/dev/robot-states.md) and the first real m
 * error     — plan / return-to-dock errors that are about a place (outside the map, boundary, no-go zone, obstacle,
               position, docking) and error_code 902 (tilted), pinned at the last known position. Other codes (low
               battery, plan not found...) are listed as events but not drawn on the map.
-* steep     — the 90th percentile of max(|pitch|, |roll|) per cell. Rated 35°; adaptive slope from 5°; the stuck
-              spot of 2026-10-05 was mostly over 12°.
+* steep     — the 90th percentile of max(|pitch|, |roll|) per cell. Rated 35°; adaptive slope from 5°; a stuck
+              spot can be on ground far gentler than the rating, so the cause counts from STEEP_DEG (12°).
 * position  — RTK not fixed, heading DOP >= 2 (the robot falls back to IMU/odometry) or position confidence < 0.5
               (dead reckoning). Yarbo's rule of thumb: half an area poor = split or avoid it. The evidence names the
               link when it is weak there too (HaLow at or below -77 dBm, corrections late or missing), so a weak
-              link can be told from a poor sky view; on the 2026-10-05..09 mows RTK lost its fix 5x as often at
-              <= -82 dBm (where the robot falls back to 4G) as above -77.
+              link can be told from a poor sky view; RTK loses its fix far more often at
+              <= -82 dBm (where the robot falls back to 4G) than above -77.
 * effort    — heavy wheel load at low speed, or reversing far beyond normal (reversing alone is how it turns at
-              stripe ends: up to ~30 % of a turning cell on 2026-10-05).
+              stripe ends: a good share of a turning cell's samples).
 
 Robot state comes from runs.activity()/runs.progressing(), the same rules the run tracking and live alerts use.
 Work is split per run (summarise_run: events + per-cell counters), so finished runs are computed once and cached;
@@ -184,7 +184,7 @@ def summarise_run(rows: list[dict]) -> dict:
         seen_codes["ec"] = ec
 
     # per-cell counters. Not on the charger: docked (or a charging break) the robot sits with RTK single and late
-    # corrections, which ranked the dock itself as a position spot on run 4 (422 samples).
+    # corrections, which ranked the dock itself as a position spot (it sits there for hours).
     cells: dict = {}
     for r, act in zip(rows, acts):
         p = _xy(r)

@@ -57,13 +57,15 @@ reviews:
         - Anything that reaches CloudTransport.publish other than through
           app.link.RobotLink, called from Controller.send() (run commands) or MapWriter (writes).
         - A command sent without control.CATALOGUE and control.check, or without a log_control audit row.
-        - A new command or payload not documented in docs/dev/protocol.md or docs/dev/map-writes.md. A capture of the
-          official app is the rule; for a feature the official app does not have, a maintainer may accept an
-          "observed" basis, so flag it and ask, do not assume.
+        - A new command or payload not documented in docs/dev/protocol.md or docs/dev/map-writes.md with its source:
+          a capture of the official app, or a [static read] naming the app version (ADR 0014). A new write with no
+          "Replayed on a robot" line in docs/dev/map-writes.md is not ready to be offered for real objects.
         - A widened READ_ONLY_COMMANDS, COMPUTE_ONLY or check_command allowlist; cmd_vel reachable anywhere.
         - A command sent more than once (no repeat or reroute); an interlock that passes on an unknown state (they
           fail closed).
-        - A loosened default: control, map writing, guard auto-resume, assistant commands and MCP stay off.
+        - A loosened default: control, map writing, guard auto-resume, assistant commands, MCP, robot video and the
+          metrics endpoint stay off.
+        - A line this PR adds that cites a specific run: a run's date, time of day, run number or readings.
         - A map or settings write that is not serialised, read back, compared and put back on a mismatch.
     - path: "app/{auth,main,runtime}.py"
       instructions: |

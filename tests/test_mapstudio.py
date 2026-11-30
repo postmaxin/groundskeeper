@@ -150,7 +150,7 @@ def test_backup_with_singular_keys_is_normalised():
     m = sample_map()
     backup = {"area": m["areas"], "nogozone": m["nogozones"], "novisionzone": [], "pathway": m["pathways"],
               "sidewalk": [], "deadend": [], "elec_fence": [], "chargingPoints": m["allchargingData"],
-              "id": 4322, "name": "Auto Saved", "timestamp": 1790718749, "is_auto_backup": True}
+              "id": 4012, "name": "Auto Saved", "timestamp": 1756139729, "is_auto_backup": True}
     got = locate_map(backup)
     assert got["areas"] == m["areas"] and got["pathways"] == m["pathways"] and got["allchargingData"]
     assert ms.diff(m, got, REF)["added"] == ms.diff(m, got, REF)["removed"] == []

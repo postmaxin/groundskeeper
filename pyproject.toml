@@ -1,7 +1,5 @@
-# Packaging for Groundskeeper so it installs as a library (pip / uv), on top of
-# the existing container/requirements workflow (both still work — the Dockerfile
-# and requirements*.txt are unchanged). Lets other tools depend on `app` and lets
-# contributors use `uv sync` / `uv run -m app`.
+# Packaging for Groundskeeper so it installs with pip / uv (`uv sync`, `uv run -m app`). The runtime dependencies
+# here mirror requirements.txt, which the Dockerfile installs: keep the two in step.
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

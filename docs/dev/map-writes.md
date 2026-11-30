@@ -2,8 +2,10 @@
 
 The write commands the panel uses, and the ones it knows but does not use, with their payload shapes. Yarbo's SDK
 has no map, plan or schedule writes at all. Everything here was **captured from the official app** (October 2026,
-firmware 3.x) with the panel's "Record an app edit", one change per save, or is cited from public community projects
-where noted, or is marked **[static read]** (read from the app's code, see `protocol.md`; ADR 0014). Locations are omitted from every payload below.
+firmware 3.x) with the panel's "Record an app edit", one change per save, or **read statically from it** and marked
+**[static read]** (read from the app's code, see [`protocol.md`](protocol.md);
+[ADR 0014](decisions/0014-commands-from-captures-or-static-reads.md)), or is cited from public community projects
+where noted. Locations are omitted from every payload below.
 
 All of these went over the **cloud** broker. Every reply was `data_feedback` with `state: 0` unless noted.
 
@@ -45,11 +47,19 @@ Do **not** send back the robot-computed keys (`area`, `mapping_module_type`, `mu
 - `labels` are the app's head labels in app order (e.g. `[3]` = Lawn Mower, `[1]` = Snow Blower). **[static read]**
   (Yarbo app 3.19.10): 1 Snow Blower, 2 Blower, 3 Lawn Mower, 4 SAM (Smart Cover, offered on some robot bodies only),
   the robot's head numbers (`robot-states.md`).
+- **Changing the labels** (which heads the area is for) is this same save with only `labels` changed: Map Studio's
+  head toggles (op `labels`) put one or more of 1–4 in the robot's own record, and the map read back must show them
+  (a read back without labels counts as a mismatch and is undone). The app's area page edits the same field.
+  **Replayed on a robot** (a snow blower area `[1]`: the lawn mower added, then removed): both saves were read back
+  and verified. After the first, the robot's map and its own area record (`read_all_clean_area`) both showed
+  `[1, 3]`; after the second, `[1]` again, with the same points and `push_snow_dir`. The reply to `save_clean_area`
+  carries no labels of its own; the map read back is what confirms them.
 
 **What the other area keys mean** **[static read]** (Yarbo app 3.19.10):
 
 - `snowPiles` are the snow-throwing direction lines drawn along the edge of an area, pathway or sidewalk: where the
-  snow is thrown. Each line is at least 1 m long.
+  snow is thrown. Each line is at least 1 m long. The panel's map draws each one with two or more points as a line
+  (in its own `ref`, else its feature's), in the order its points come; which side the snow goes to is not read.
 - `leaf_piles` is the leaf-blowing direction: one line per area and one per pathway, at least 3 m long.
 - `trimming_edges` are the trimmer's edge lines (areas, no-go zones, dead ends, path memory).
 - All three are lists of `{range, ref, id}` and are saved by sending the whole area (`save_clean_area`) or pathway
@@ -237,6 +247,22 @@ the auger. Releasing Deflector Angle does the same with `chute_streeing_engine_c
 spelling), which moves the deflector. These are motor commands like `cmd_roller`; the panel must not send them. The
 settings themselves are only the `save_area_params` record.
 
+**The reads, as the panel uses them** **[static read]** (Yarbo app 3.19.10, the command table): the same record is read
+for a snow blower area with `read_area_params {id}`, for a pathway with `read_pathway_params {id}` and for a sidewalk
+(and the Smart Cover's patrol line) with `read_sidewalk_params {id}`; each waits 15 s for its `data_feedback`. The
+plower's areas use `read_ps_area_params`, which the panel doesn't send. Map Studio's Snow tab
+(`GET /api/snow-settings/{kind}/{id}`, `app/snowsettings.py`) sends one of the three, one at a time, only for an area
+labelled for the snow blower (1), a sidewalk of `head_type` 1, or a pathway, and shows the record read only. The
+`read_area_params` answer in the #131 capture (firmware 3.14.11, through the robot's own broker) has the record itself
+as `data`, with its `id` (0 for a read of id 1: the defaults); the pathway pair is in the same capture, and no
+`read_sidewalk_params` answer has been seen. So the panel also takes `data` as JSON text or wrapped once more, accepts
+the id asked for or 0, refuses another id, no id or a `state` other than 0, and shows a missing key as "—". As for
+dead ends, an id-0 answer can't say which feature it is for: while a read of the same command timed out in the last
+60 s, an answer for another id is dropped and the read asked again. The Auger speed mode is named when one mode, on
+any of the tables that apply, is within 50 of the stored value (the second pass has one table); the deflector shows
+the stored number, with the app's 71 − value (50 − value on Snow24) worked out in its tooltip, since the body is not
+known; the auger height is the table above, interpolated between 0, 10, 60 and 64.
+
 Still open for #131: the units of `roller_speed` and the angles; which bodies are EssentialCore, Y40Series and Snow24;
 what the robot does with a save that leaves out `rotate_push_pod_place`; and whether a partial save merges or replaces
 (next section). Under ADR 0014 the payload is documentable from this read plus the capture, but a write still needs
@@ -345,6 +371,20 @@ Plans are not part of the map: no map change, no `save_clean_area` or cloud back
   app's order (mowing order).
 - `enable_self_order` was true on every save (presumably the app's "optimise order" toggle).
 - The app re-reads after every save (not after a delete).
+- `areaIds` also holds a plan's **sidewalks**: the app marks a sidewalk as part of a plan when its id is in that list
+  **[static read]** (app 3.19.10, the plan editor's sidewalk list). A sidewalk's `head_type` says which head it is
+  for (1 sidewalk: snow blower and plower; 4 patrol line: Smart Cover; 99 path memory: trimmer), so the panel counts
+  it as that head in a plan. Not yet seen in a capture of a plan with a sidewalk.
+- The panel's `save_plan` accepts a sidewalk's id in `areaIds` (`mapwrite.plan_payload`, ids checked against the map's
+  areas and sidewalks). It refuses an id that is both an area and a sidewalk (the robot reuses ids across kinds, so
+  the plan can't say which), a plan whose sidewalks are for different heads, and a plan that names a sidewalk together
+  with an area whose labels are known and leave out that sidewalk's head (a sidewalk: snow blower 1; a patrol line:
+  Smart Cover 4; a path memory: trimmer 99). That rule is the panel's own, not the app's: the static read doesn't say
+  what the app allows. An area with no labels, or labels not read, is let through and left to the start check
+  (`control.head_check`). The read-back compares the set of ids, the name and self-order, sidewalks included.
+- `POST /api/plans/check` {id?, name, areaIds} runs the same `plan_payload` as a save, against the plans as last read,
+  and answers {ok, why}; nothing is sent, and it works with map writing off. The plan editor uses it, so the rule
+  lives on the server only.
 - Not yet known: plans with more fields (per-plan settings), and what happens when `areaIds` names a deleted area.
 
 ## Schedules

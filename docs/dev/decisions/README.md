@@ -23,6 +23,8 @@ Most PRs need none: a fix, a new read, a UI change, a setting with a safe defaul
 - **Never edit an accepted ADR's decision.** To change a decision, write a new ADR and mark the old one
   `Superseded by NNNN`. Fixing a typo or a broken link is fine.
 - **Proposed** means agreed in principle and not built yet; it becomes **Accepted** in the PR that builds it.
+  **Rejected** means it was tried or weighed and not taken; a record rejected after it was built may add an
+  `## Outcome` section saying what was removed and why.
 - Name the code or test that enforces the decision, so a reader can check it still holds without trusting the prose.
 - Keep it short: a page at most. No real robot data, dates of runs or readings (the privacy rules in `AGENTS.md`).
 - Number in order, four digits, and add a line to the index below. `tests/test_decisions.py` checks the format and
@@ -68,4 +70,6 @@ The code and tests that hold the decision in place.
 | [0012](0012-start-part-way-through-a-plan.md) | A start may begin part-way through the plan | Accepted |
 | [0013](0013-patch-mow-temporary-area.md) | Mow a patch through a temporary area the panel adds and removes | Rejected |
 | [0014](0014-commands-from-captures-or-static-reads.md) | Robot commands from a capture or a static read of the official app; writes proved, read back and undone | Accepted |
-| [0015](0015-ble-local-control.md) | BLE local control as an optional, off-by-default transport (fork draft) | Proposed |
+| [0015](0015-plan-must-be-for-the-attached-head.md) | A plan must be for the attached head (hard start check, labels from the robot's map) | Accepted |
+| [0016](0016-snow-starts-wait-for-measured-snow.md) | Snow starts wait for measured snow and never loosen a check | Proposed |
+| [0017](0017-ble-local-control.md) | BLE local control as an optional, off-by-default transport (fork draft) | Proposed |

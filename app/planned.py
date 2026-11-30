@@ -4,16 +4,16 @@ The plan is the robot's own, kept while the run went (get_plan_feedback); where 
 run's areas again (preview_snowbot_area_path, the app's route preview, with today's outlines and settings, and it
 says so).
 
-The robot's own plan (get_plan_feedback data.cleanPathProgress, worked out from run 7, 2026-10-18): one entry per
+The robot's own plan (get_plan_feedback data.cleanPathProgress, worked out from a recorded resume): one entry per
 area and pass, {id, type, clean_index, clean_times, path, path_slope}, in the order the robot drives them.
-* type 1 is the edge pass: around the area's outline (area 34: median 0.1 m from it) and its obstacles; no slope.
-* type 0 is the fill: the stripes; path_slope holds the stripe heading both ways (0.94 and -2.20 rad on area 11,
-  as are 286 of its stripes).
-* clean_index is how far along that path the robot has got: run 7, the morning resume of run 6, began at point 186
-  of area 11's edge pass, 519 m into its 1,196 m, about what run 6 had driven (580 m). The rest were at 0.
+* type 1 is the edge pass: around the area's outline (within about a decimetre of it) and its obstacles; no slope.
+* type 0 is the fill: the stripes; path_slope holds the stripe heading both ways (two angles pi apart, as the
+  stripes themselves run).
+* clean_index is how far along that path the robot has got: a morning resume of a run paused overnight began part
+  way along the first area's edge pass, at about what the paused run had driven. The rest were at 0.
 * finishIds lists the passes done as {id, move_type} (move_type is the same 0 / 1).
 * The path is in the area's own frame (place_robot_path checks).
-Together the four entries of run 7's plan come to 6.08 km; it drove 5.93 km after run 6's 0.58 km.
+Together a plan's entries come to about what the run and the run it resumed drove between them.
 
 Only samples taken while mowing (StateMSG.on_going_planning 1) with an RTK fix are compared: driving between areas
 follows the pathways, not the stripes, and a float or single fix is metres off by itself."""
@@ -211,7 +211,7 @@ def robot_plan(store, run: dict) -> dict:
     Every pass of every area counts (several per area: the edge and the fill), not just the first. A part comes from
     the run's own kept paths (plan_path:<run>:<area>:<type>), else its kept replies (plan_feedback:<run>, which carry
     them all), else an earlier run of the same plan session (a resume that was not joined onto it). Replies of another
-    plan session are left out (run 6's first reply was the finished plan of the week before). start_index is where the
+    plan session are left out (a first reply can be the finished plan of the week before). start_index is where the
     robot stood on that path when the run began (its clean_index then); "done" are the passes the run's first reply
     already lists finished. Paths kept before 2026-10-19 (plan_path:<run>:<area>, the area's first entry only) are
     used for an area nothing else covers."""

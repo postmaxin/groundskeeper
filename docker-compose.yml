@@ -17,6 +17,7 @@ services:
       # The user the panel runs as (it owns ./data). Match your own with `id -u` / `id -g` to edit files there.
       PUID: "1000"
       PGID: "1000"
+      # TZ: "America/Chicago"   # the scheduler's clock (the container's is UTC)
     env_file:
       - path: .env
         required: false

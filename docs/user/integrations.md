@@ -71,3 +71,7 @@ All optional. Each is set in Settings and has a Test button.
   position sample in between (with the robot's heading, pitch, roll and speed, for a 3D view of the robot). Unlike
   the summary it carries the robot's position, as `/api/stream` already does for any API token; the integration
   keeps it out of Home Assistant's history.
+  A command goes to `POST /api/control/send` as `{"cmd": …, "args": {…}, "confirm": true}`. `override` (to start
+  past a failed soft check) must be a JSON `true` or `false`; anything else is refused, and only a signed-in person
+  can override, never an API token. A start part-way through a plan sends `args.start_percent`, a whole number from
+  1 to 99 (0, or none, is the beginning).

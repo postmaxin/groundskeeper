@@ -1,7 +1,7 @@
 /* The robot as a 3D model on the map's 3D view (2026-10-10).
    A three.js custom layer, built from simple shapes about the robot's size (forward is +Y, up is +Z, in metres). It
-   stands on the drawn ground, turns to the robot's compass heading and tilts by its pitch and roll: on run 4 the
-   pitch read positive nose-down and the roll positive left side up. On a ground drawn taller than it is, the tilt is
+   stands on the drawn ground, turns to the robot's compass heading and tilts by its pitch and roll: as recorded the
+   pitch reads positive nose-down and the roll positive left side up. On a ground drawn taller than it is, the tilt is
    drawn taller to match (atan(height x tan(angle))). Zoomed out it keeps a minimum size on screen. It is lit from
    the north-north-west whichever way it faces, as the ground's shading is, and stands on a soft shadow. The model is
    a Yarbo core with the Lawn Mower Pro; the mower hangs on the core's hitch and lies on the ground under it. With the

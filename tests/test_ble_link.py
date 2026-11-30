@@ -1,4 +1,4 @@
-"""The optional BLE route behind RobotLink (ADR 0015): off unless the setting AND a connected adapter are there, only
+"""The optional BLE route behind RobotLink (ADR 0017): off unless the setting AND a connected adapter are there, only
 run commands and reads, never a map write, cmd_vel or the cloud-video commands, one route per send. A fake adapter
 stands in for the device and a scripted robot answers through it: no Bluetooth, no robot, synthetic data."""
 import asyncio

@@ -36,11 +36,14 @@ const scard = (title, ...content) => h("div", { class: "scard" }, title ? h("p",
 const snote = (...text) => h("p", { class: "shelp top" }, ...text);
 const sfoot = (...text) => h("p", { class: "shelp foot" }, ...text);
 const slink = (href, text) => h("a", { href }, text);
+// btn() in app.js; kept here so the Settings tests can load settings.js on its own.
 const sbtn = (label, onclick, cls = "btn slim") => h("button", { type: "button", class: cls, onclick }, label);
 const sstate = (color, text) => h("span", { class: "state" }, dot(color), text);
 const disable = (el, off) => { el.disabled = Boolean(off); return el; };
-// The switches that let the panel act on the robot are switched on only by typing ENABLE.
-const enableWithPrompt = (key, text, msg) => { if (prompt(text) === "ENABLE") saveSetting(key, true, msg); };
+// The switches that let the panel act on the robot are switched on only by typing ENABLE (askEnable, app.js).
+const enableWithPrompt = async (key, name, what, msg) => {
+  if (await askEnable(name, what)) saveSetting(key, true, msg);
+};
 
 function switchCtl(name, on, onchange, key) {
   return h("label", { class: "switch" },
@@ -89,9 +92,7 @@ async function saveSetting(key, value, msg) {
 async function saveIntegration(group, values, msg) {
   if (group === "home_assistant") setUI.haSensors = null;          // read HA's entities again with the new connection
   try {
-    const r = await fetch(`/api/integrations/${group}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values) });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.detail || `${r.status}`);
+    const data = (await putJSON(`/api/integrations/${group}`, values)) || {};
     toast(data.note ? `${msg || "Saved."} ${data.note[0].toUpperCase()}${data.note.slice(1)}.` : (msg || "Saved."));
   } catch (e) { toast(e.message); await renderSettings(); return false; }
   await renderSettings();
@@ -102,9 +103,7 @@ async function testIntegration(group, values, out, button) {
   if (button) button.disabled = true;
   fill(out, h("span", { class: "muted" }, "Testing…"));
   try {
-    const r = await fetch(`/api/integrations/${group}/test`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values || {}) });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.detail || `${r.status}`);
+    const data = (await postJSON(`/api/integrations/${group}/test`, values || {})) || {};
     fill(out, sstate(data.ok ? GREEN : CORAL, data.detail));
   } catch (e) { fill(out, sstate(CORAL, e.message)); }
   if (button) button.disabled = false;
@@ -172,7 +171,7 @@ async function renderSettings(section, auto = false) {
   // passes the sub-page or null) sets it; a save or a refresh leaves it as the user left it.
   if (section !== undefined) $(".sfold", panel).open = !section || !phoneNav();
   if (setUI.data) drawSettings(setUI.data, false);               // at once, from the last fetch; refreshed below
-  else { drawSettingsNav(null); fill($(".ssec", panel), h("p", { class: "muted pad" }, "Loading…")); }
+  else { drawSettingsNav(null); fill($(".ssec", panel), stateLine("loading", "Loading…", null, "pad")); }
   const ticket = ++setUI.ticket;
   let d;
   try { d = await settingsData(); }
@@ -442,12 +441,12 @@ function setupSafety(d) {
   const master = (key, value, name, help, onText, offMsg, onMsg) => srow(name, help,
     rec(!value, "off"), sstate(value ? AMBER : MUTED, value ? "ON" : "off"),
     value ? sbtn("Switch off", () => saveSetting(key, false, offMsg), "btn")
-          : sbtn("Switch on…", () => enableWithPrompt(key, onText, onMsg), "btn"));
+          : sbtn("Switch on…", () => enableWithPrompt(key, name.toLowerCase(), onText, onMsg), "btn"));
   return scard("Safety switches",
     master("control_enabled", on, "Control", "Lets the panel start, pause, resume, stop and dock the robot. Leave it off until you have watched a run or two: the panel still records and plans.",
-           "Type ENABLE to let the panel send commands to the robot.", "Control switched off.", "Control switched on."),
+           "the panel send commands to the robot", "Control switched off.", "Control switched on."),
     master("map_write_enabled", mw, "Map writing", "Lets Map Studio send map edits to the robot. Each write is read back and undone on a mismatch.",
-           "Type ENABLE to let the panel change the robot's map.", "Map writing is off.", "Map writing is on."),
+           "the panel change the robot's map", "Map writing is off.", "Map writing is on."),
     srow("Yard must be clear to start", ["No start while a yard camera sees a person or pet. Needs ", slink("#settings/cameras", "yard cameras"), "; without them the check says unknown."],
       rec(g.yard_clear_required, "on"), switchCtl("Yard must be clear to start", g.yard_clear_required, (v) => gate("yard_clear_required", v), "yard_clear_required")),
     srow("Resume after a guard pause", "When on, a run a guard paused (someone walked in) resumes by itself once the yard is clear again. Resuming spins the blades.",
@@ -533,9 +532,9 @@ function robotCards(d) {
         d.st.robot_video_enabled
           ? sbtn("Switch robot video off",
                  () => saveSetting("robot_video_enabled", false, "Robot video is off."), "btn")
-          : sbtn("Switch robot video on…", () => {
-              if (confirm("Your browser will connect to Agora's network to show the robot's cameras. " +
-                          "Switch robot video on?"))
+          : sbtn("Switch robot video on…", async () => {
+              if (await confirmDialog({ title: "Switch robot video on?", action: "Switch on", text:
+                                    "Your browser will connect to Agora's network to show the robot's cameras." }))
                 saveSetting("robot_video_enabled", true, "Robot video is on.");
             }, "btn pri")),
       cloud.demo ? srow("Account", "DEMO=1: a made-up robot, no Yarbo account and no sign-in.", "none (demo)")
@@ -575,20 +574,20 @@ function secSafety(d) {
                              slink("#settings/rules", "Run rules"), " and is logged in ", slink("#events/commands", "Events → Commands"), "."],
         sstate(on ? AMBER : MUTED, on ? "ON" : "Off"),
         on ? sbtn("Switch control off", () => saveSetting("control_enabled", false, "Control switched off."), "btn")
-           : sbtn("Switch control on…", () => enableWithPrompt("control_enabled", "Type ENABLE to let the panel send commands to the robot.", "Control switched on."), "btn pri"))),
+           : sbtn("Switch control on…", () => enableWithPrompt("control_enabled", "control", "the panel send commands to the robot", "Control switched on."), "btn pri"))),
     scard("Map writing",
       srow("Map switch", ["Lets ", slink("#studio", "Map Studio"), " send no-go zones and pathways, area and no-vision zone edits (in place), ",
                           "and pathway mow settings to the robot. Each write is read back and compared; a mismatch is undone. ",
                           "Areas and no-vision zones are never added or deleted."],
         sstate(mw ? AMBER : MUTED, mw ? "ON" : "Off"),
         mw ? sbtn("Switch map writing off", () => saveSetting("map_write_enabled", false, "Map writing is off."), "btn")
-           : sbtn("Switch map writing on…", () => enableWithPrompt("map_write_enabled", "Type ENABLE to let the panel change the robot's map (no-go zones, pathways, area and no-vision zone edits, pathway mow settings).", "Map writing is on."), "btn pri"))),
+           : sbtn("Switch map writing on…", () => enableWithPrompt("map_write_enabled", "map writing", "the panel change the robot's map (no-go zones, pathways, area and no-vision zone edits, pathway mow settings)", "Map writing is on."), "btn pri"))),
     scard("AI assistants",
       srow("Assistant commands", ["Lets a connected AI assistant (", slink("#help/mcp", "MCP"), ") start, pause, resume, stop and dock the robot ",
                                   "when you ask it. Control must be on too; every check still applies and cannot be overridden."],
         sstate(ai ? AMBER : MUTED, ai ? "ON" : "Off"),
         ai ? sbtn("Switch assistant commands off", () => saveSetting("mcp_control_enabled", false, "Assistant commands are off."), "btn")
-           : sbtn("Switch assistant commands on…", () => enableWithPrompt("mcp_control_enabled", "Type ENABLE to let a connected AI assistant send commands to the robot.", "Assistant commands are on."),
+           : sbtn("Switch assistant commands on…", () => enableWithPrompt("mcp_control_enabled", "assistant commands", "a connected AI assistant send commands to the robot", "Assistant commands are on."),
                   mcp.enabled ? "btn pri" : "btn"))),
   ];
 }
@@ -778,11 +777,13 @@ function entityCtl({ key, input, value, placeholder, onsave, exclude = [], none 
   const known = new Set(fits.map((c) => c.entity));
   const rest = setUI.haAll && input !== "presence" ? (d.all || []).filter((c) => !known.has(c.entity) && !exclude.includes(c.entity)) : [];
   const listed = value && (known.has(value) || rest.some((c) => c.entity === value));
-  return h("select", { class: "field", "data-key": key, "aria-label": key, onchange: (e) => {
-      let v = e.target.value;
+  return h("select", { class: "field", "data-key": key, "aria-label": key, onchange: async (e) => {
+      const sel = e.target;
+      let v = sel.value;
       if (v === "__type__") {
-        v = (prompt("Home Assistant entity id", value || placeholder || "") || "").trim();
-        if (!v) { e.target.value = value || ""; return; }
+        v = await confirmDialog({ title: "Home Assistant entity id", action: "Use it",
+                              input: { label: "Entity id", value: value || placeholder || "" } });
+        if (!v) { sel.value = value || ""; return; }
       }
       if ((v || null) !== (value || null)) onsave(v || null);
     } },
@@ -796,7 +797,8 @@ function entityCtl({ key, input, value, placeholder, onsave, exclude = [], none 
 
 // The last 24 h of weather, as Health used to show it: temperature with dew point, rain, soil moisture.
 function lawnCharts(units) {
-  const box = h("div", { class: "scard" }, h("p", { class: "label" }, "Last 24 hours"), h("p", { class: "shelp" }, "Loading…"));
+  const box = h("div", { class: "scard" }, h("p", { class: "label" }, "Last 24 hours"),
+                  stateLine("loading", "Loading…"));
   const us = units === "us";
   Promise.all(["temp_c", "dew_c", "rain_mm", "soil_pct"].map((m) => series(m, 24, true))).then(([temp, dew, rain, soil]) => {
     const t = (pts) => (us ? pts.map(([ts, v]) => [ts, v * 9 / 5 + 32]) : pts);
@@ -807,7 +809,8 @@ function lawnCharts(units) {
       chart("Temperature and dew point", [{ points: t(temp), color: SERIES[0], label: "Temperature" }, { points: t(dew), color: SERIES[2], label: "Dew point" }], us ? "°F" : "°C"),
       chart("Rain, adding up", [{ points: cum, color: SERIES[0], label: "Rain" }], us ? "in" : "mm", us ? 2 : 1),
       soil.length ? chart("Soil moisture", [{ points: soil, color: SERIES[3], label: "Soil" }], "%", 0) : null);
-  }).catch((e) => fill(box, h("p", { class: "label" }, "Last 24 hours"), sfoot(`Could not load: ${e.message}`)));
+  }).catch((e) => fill(box, h("p", { class: "label" }, "Last 24 hours"),
+                         stateLine("error", `Could not load the last 24 hours: ${e.message}`)));
   return box;
 }
 
@@ -941,11 +944,13 @@ function notifyCtl(value) {
     `${c.name} · ${c.service}`);
   const phones = list.filter((c) => c.likely), other = list.filter((c) => !c.likely);
   const listed = value && list.some((c) => c.service === value);
-  return h("select", { class: "field", "data-key": "ha_notify_service", "aria-label": "Home Assistant notify service", onchange: (e) => {
-      let v = e.target.value;
+  return h("select", { class: "field", "data-key": "ha_notify_service", "aria-label": "Home Assistant notify service", onchange: async (e) => {
+      const sel = e.target;
+      let v = sel.value;
       if (v === "__type__") {
-        v = (prompt("Home Assistant notify service", value || "notify.") || "").trim();
-        if (!v) { e.target.value = value || ""; return; }
+        v = await confirmDialog({ title: "Home Assistant notify service", action: "Use it",
+                              input: { label: "Service", value: value || "notify." } });
+        if (!v) { sel.value = value || ""; return; }
       }
       if ((v || null) !== (value || null)) save(v || null);
     } },
@@ -1067,12 +1072,7 @@ function shownTheme() {
 /* The admin password (app/auth.py), signing out, and named API tokens for programs such as a Home Assistant
    integration. A new token is shown once; only its hash is kept. */
 let apiTokenShown = null;
-async function authPost(url, body, method = "POST") {
-  const r = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-  const data = await r.json().catch(() => null);
-  if (!r.ok) throw new Error((data && data.detail) || String(r.status));
-  return data;
-}
+const authPost = (url, body, method = "POST") => sendJSON(method, url, body || undefined);
 // The Metrics switch, shown with sign-in on (under API tokens) and with PANEL_AUTH=off (there are no tokens then).
 const metricsRow = (d) => srow("Metrics",
   "Serves /api/metrics for Prometheus: no position, no serial. Off unless you switch it on.",
@@ -1094,13 +1094,15 @@ function secAccess(d) {
     catch (e) { toast(e.message); }
   };
   const signOut = async (all) => {
-    if (all && !confirm("Sign out every browser, this one too?")) return;
+    if (all && !(await confirmDialog({ title: "Sign out every browser, this one too?", action: "Sign out",
+                                   danger: true }))) return;
     try { await authPost(all ? "/api/auth/signout_all" : "/api/auth/logout"); } catch (e) { toast(e.message); return; }
     location.href = "/login.html?signed_out=1";
   };
   const endPerson = async (p) => {
     const who = p.password ? "everyone signed in with the password" : p.name || "this person";
-    if (!confirm(`Sign out ${who}${p.you ? " (that includes you)" : ""}? They can sign in again if they are still allowed.`)) return;
+    if (!(await confirmDialog({ title: `Sign out ${who}${p.you ? " (that includes you)" : ""}?`, action: "Sign out",
+                            danger: true, text: "They can sign in again if they are still allowed." }))) return;
     try { await authPost("/api/auth/signout_person", { person: p.id }); } catch (e) { toast(e.message); return; }
     if (p.you) { location.href = "/login.html?signed_out=1"; return; }
     await renderSettings();
@@ -1117,7 +1119,8 @@ function secAccess(d) {
     await renderSettings();
   };
   const revoke = async (t) => {
-    if (!confirm(`Revoke "${t.name}"? Whatever uses it loses access.`)) return;
+    if (!(await confirmDialog({ title: `Revoke “${t.name}”?`, text: "Whatever uses it loses access.", action: "Revoke",
+                            danger: true }))) return;
     if (apiTokenShown && apiTokenShown.id === t.id) apiTokenShown = null;
     try { await authPost(`/api/auth/tokens/${encodeURIComponent(t.id)}`, null, "DELETE"); } catch (e) { toast(e.message); }
     await renderSettings();
@@ -1169,12 +1172,8 @@ function secAccess(d) {
    recommended second step after the robot: an assistant can read every setting and the help, find the most
    detailed imagery for the yard, and walk through cameras, rules, schedule and alerts by conversation. */
 let mcpShown = null;
-async function mcpToken(method) {
-  const r = await fetch("/api/mcp/token", { method, headers: { "X-Panel-Request": "1" } });
-  const data = await r.json().catch(() => null);
-  if (!r.ok) throw new Error((data && data.detail) || String(r.status));
-  return data;
-}
+// The token routes ask for X-Panel-Request, so another page cannot rotate or revoke the token (app/main.py).
+const mcpToken = (method) => sendJSON(method, "/api/mcp/token", undefined, { headers: { "X-Panel-Request": "1" } });
 const ASK_FIRST = [
   "Find the most detailed aerial map of my yard: check every source that covers it, look at the samples, and if a county or state service would be sharper, find it for me.",
   "Walk me through setting up this panel: cameras, run rules, lawn conditions, schedule and alerts.",
@@ -1185,12 +1184,14 @@ function secAssistant(d) {
   const url = `${location.origin}/mcp`;
   const token = mcpShown || "<your token>";
   const create = async () => {
-    if (m.enabled && !confirm("Make a new token? The old one stops working.")) return;
+    if (m.enabled && !(await confirmDialog({ title: "Make a new token?", text: "The old one stops working.", action: "Make one",
+                                         danger: true }))) return;
     try { mcpShown = (await mcpToken("POST")).token; } catch (e) { toast(e.message); }
     await renderSettings();
   };
   const revoke = async () => {
-    if (!confirm("Revoke the token? Connected assistants lose access and assistant commands switch off.")) return;
+    if (!(await confirmDialog({ title: "Revoke the token?", action: "Revoke", danger: true,
+                            text: "Connected assistants lose access and assistant commands switch off." }))) return;
     mcpShown = null;
     try { await mcpToken("DELETE"); toast("MCP is off."); } catch (e) { toast(e.message); }
     await renderSettings();
@@ -1217,28 +1218,28 @@ function secAssistant(d) {
     scard("Connect",
       step(1, "Create a token",
         h("p", { class: "shelp" }, "The token turns MCP on and is the only thing an assistant needs besides the address. It is shown once; only a fingerprint is kept."),
-        h("div", { class: "row gap wrap", style: "margin-top:6px" },
+        h("div", { class: "row gap wrap mt-6" },
           sbtn(m.enabled ? "New token…" : "Create a token", create, m.enabled ? "btn slim" : "btn pri"),
           m.enabled ? sbtn("Revoke", revoke) : null),
-        mcpShown ? h("div", { class: "row gap wrap", style: "margin-top:8px" },
+        mcpShown ? h("div", { class: "row gap wrap mt-8" },
           h("span", { class: "mono secret" }, mcpShown), copyBtn(mcpShown)) : null),
       step(2, "Add the panel to your assistant",
         h("p", { class: "shelp" }, "Address: ", mono(url), mcpShown ? null : ". The snippets below fill in your token once you have created one."),
-        h("p", { class: "shelp", style: "margin-top:8px" }, h("b", null, "Claude Code"), " (terminal), one command:"),
-        code(codeSnippet), h("div", { class: "row gap", style: "margin-top:4px" }, copyBtn(codeSnippet)),
-        h("p", { class: "shelp", style: "margin-top:8px" }, h("b", null, "Claude Desktop"), " connects through ", mono("mcp-remote"),
+        h("p", { class: "shelp mt-8" }, h("b", null, "Claude Code"), " (terminal), one command:"),
+        code(codeSnippet), h("div", { class: "row gap mt-4" }, copyBtn(codeSnippet)),
+        h("p", { class: "shelp mt-8" }, h("b", null, "Claude Desktop"), " connects through ", mono("mcp-remote"),
           ", a small bridge that runs on your computer; it needs ", h("a", { href: "https://nodejs.org/", target: "_blank", rel: "noopener" }, "Node.js"),
           ". Settings → Developer → Edit config, add the ", mono("groundskeeper"), " entry inside ", mono("mcpServers"),
           " (keep any servers already there), save, and restart Claude:"),
-        code(desktopSnippet), h("div", { class: "row gap", style: "margin-top:4px" }, copyBtn(desktopSnippet)),
-        h("p", { class: "shelp", style: "margin-top:6px" }, "Not ", h("b", null, "Settings → Connectors → Add custom connector"),
+        code(desktopSnippet), h("div", { class: "row gap mt-4" }, copyBtn(desktopSnippet)),
+        h("p", { class: "shelp mt-6" }, "Not ", h("b", null, "Settings → Connectors → Add custom connector"),
           ": it only takes https addresses and connects from Anthropic's cloud, which cannot reach your home network or send the panel's token."),
-        h("p", { class: "shelp", style: "margin-top:8px" }, h("b", null, "Other MCP clients"), ": streamable HTTP at the address above with header ",
+        h("p", { class: "shelp mt-8" }, h("b", null, "Other MCP clients"), ": streamable HTTP at the address above with header ",
           mono("Authorization: Bearer <token>"), ". A client that only takes https addresses can use ", mono("mcp-remote"), " the same way. ",
           "The panel must be reachable from wherever the assistant runs (same network, or a VPN).")),
       step(3, "Try asking",
         h("ul", { class: "shelp", style: "margin:4px 0 0 18px;padding:0" }, ASK_FIRST.map((q) => h("li", null, "“", q, "”"))),
-        h("p", { class: "shelp", style: "margin-top:6px" }, "It starts by reading the help pages, so it knows what the panel can and cannot do. ",
+        h("p", { class: "shelp mt-6" }, "It starts by reading the help pages, so it knows what the panel can and cannot do. ",
           "Your home location, robot serial and account are removed from everything it reads."))),
   ];
 }

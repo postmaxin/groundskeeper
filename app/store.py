@@ -240,7 +240,7 @@ class Store:
 
     def height_points(self) -> tuple[list[tuple[float, float, float]], int]:
         """The robot's RTK-fixed heights while it worked, as (lon, lat, metres), and how many runs they come from.
-        Telemetry has them from 2026-10-08 (column hgt); runs before that only in the raw snapshots (RTKMSG, one a
+        Telemetry has them since its column hgt was added; runs before that only in the raw snapshots (RTKMSG, one a
         minute, kept RAW_KEEP_DAYS).
         Kept between calls, since every look at the 3D view asks and a season of mowing is a lot of rows: telemetry
         is only ever added to (a merge moves rows between runs, never out of one), so while the runs and the kept
@@ -307,8 +307,8 @@ class Store:
 
     def recompute_run(self, run_id: int):
         """Work a run's totals out again from its stored telemetry. The live counters (RunStats) are in memory and
-        start again after a restart, so totals kept only from them lose everything since the last join (run 4:
-        7.4 km recorded against ~8.5 km driven). Returns the RunStats, or None for a run without rows."""
+        start again after a restart, so totals kept only from them lose everything since the last join (a run
+        with restarts was recorded well short of its distance). Returns the RunStats, or None for a run without rows."""
         from .runs import RunStats, working_seconds
         try:
             rows = [dict(r) for r in self.db.execute(f"SELECT {', '.join(RECOMPUTE_COLS)} FROM telemetry "
@@ -618,7 +618,7 @@ class Store:
         self.db.execute("INSERT INTO events (ts, kind, detail) VALUES (?, ?, ?)", (time.time(), kind, detail))
 
     def events(self, limit: int = 200) -> list[dict]:
-        return [dict(r) for r in self.db.execute("SELECT * FROM events ORDER BY ts DESC LIMIT ?", (limit,))]
+        return [dict(r) for r in self.db.execute("SELECT * FROM events ORDER BY ts DESC, id DESC LIMIT ?", (limit,))]
 
     def firmware_last(self) -> dict:
         rows = self.db.execute("SELECT component, version FROM firmware_seen f WHERE ts = "

@@ -232,7 +232,7 @@ onto the target feature's `ref`, and round trips are unit-tested to under 1 cm.
   elevation model around them.
 
 ### 7.3 Features
-Layers for areas, no-go zones, no-vision zones, pathways, sidewalks, dead ends, charging points, snow piles, leaf
+Layers for areas, no-go zones, no-vision zones, pathways, sidewalks, dead ends, charging points, snow-throw lines, leaf
 piles, humps, trimming edges and camera coverage (§11). Measure tools. **Version history** with a visual diff,
 including the robot's own backups. Import and export as GeoJSON, KML and raw JSON. Overlays of the per-area
 low-confidence config and the problem-area grid.
@@ -308,17 +308,21 @@ A skipped window records why and what would fix it.
 - A window has a head (mower, snow or any). A window for another head than the attached one is skipped without a
   notification, so mower windows can stay through the snow season.
 - A head change is an alert and counts for the maintenance items that run "once per head change" (§15).
-- The area settings editor holds the mower's record, so it is read-only on an area labelled only for other heads
-  (a snow blower's driveway) and when the area's labels cannot be read; an unlabelled area stays editable
-  (`areasettings.other_head_block`).
+- Map Studio shows a feature the settings of the heads it is for, a tab each (Mow / Blow / Snow, and Smart Cover): an
+  area's heads are its labels, a pathway gets Mow, Blow and Snow. Only the mow settings are read by the panel yet; the
+  other tabs say they are set in the Yarbo app. The mow editor holds the mower's record, so it is read-only when the map
+  leaves an area's labels out and the area's record shows it is only for other heads, and when the labels cannot be
+  read; an unlabelled area stays editable (`areasettings.other_head_block`).
+- A plan's heads are the labels of its areas. "Plan is for the attached head" is a hard start check (§10.3), and
+  Live lists only the plans that can run with the attached head; Schedule lists every plan with its heads.
 - Two mowing rules are relaxed for the snow blower, and only for it, while a message has named it within the
   Robot online limit (`control.snow_blower`; `Recorder.head_type` and `head_at`, kept apart from the merged
   snapshot, whose head outlives the message it came in): "Lawn dry" is listed but not checked, and the rain guard
   only notifies
   ([ADR 0009](decisions/0009-head-aware-run-rules.md)). Every other head, no head and a stale report get the
-  mowing rules. Snow rules of its own are not built (#126). The UI shows the same controls and wording for every
-  head (#134), except the 3D model, which carries the Snow Blower when that is the head (`web/robot3d.js`
-  `r3dHead`: live the attached head, in a replay the run's).
+  mowing rules. Snow rules of its own are not built (#126). Apart from the plan list and the settings tabs above, the
+  UI shows the same controls and wording for every head (#134), and the 3D model carries the Snow Blower when that
+  is the head (`web/robot3d.js` `r3dHead`: live the attached head, in a replay the run's).
 
 ---
 
@@ -374,16 +378,21 @@ A new route, or a new class of command, is proved the same way before the panel 
 Every request passes, in order: the catalogue, the master switch (`control_enabled`, off on a new install), then the
 interlocks for that command.
 
-- **All commands:** the robot is online (data under 2 minutes old) and the cloud is connected.
-- **Start plan:** the plan exists; a start point, when one is asked for, is a whole number from 0 to 99 (nothing is
-  rounded or clamped into one; [ADR 0012](decisions/0012-start-part-way-through-a-plan.md)); no active error;
-  battery ≥ the start threshold; not already running; presence
-  rule; Conditions gate; yard clear; phone app not active (§5.5). For a start or resume requested by an AI
-  assistant, a check that cannot tell (camera, weather or Home Assistant down) counts as failed.
+- **All commands:** the robot is online (data under 2 minutes old) and the route to the robot (the cloud) is
+  connected.
+- **Start and resume:** no map, settings or Wi-Fi write to the robot is in progress (unknown blocks too).
+- **Start plan:** the plan exists; the plan is for the attached head (an unknown head or area labels that cannot be read
+  refuse; a head with no label of its own, or a plan with no labelled area, is listed as not known and does not block);
+  a start point, when one is asked for, is a whole number from 0 to 99, 0 = the beginning (nothing is rounded or clamped
+  into one; [ADR 0012](decisions/0012-start-part-way-through-a-plan.md)); no active error; battery ≥ the start
+  threshold; not already running; no firmware update in progress (a progress report between 0 and 100 % in the last 10
+  minutes; soft); yard clear; phone app not active (§5.5); Conditions gate; presence rule. For a start or resume
+  requested by an AI assistant or an API token, a check that cannot tell (camera, weather or Home Assistant down) counts
+  as failed.
 - **RTK is not a panel-side gate.** The robot enforces its own RTK precondition; the panel sends the command and
   **surfaces the robot's refusal** verbatim ([ADR 0006](decisions/0006-rtk-not-a-start-gate.md)).
-- **Hard checks are never overridable.** Soft checks (a wet lawn) can be overridden by a person, never by the
-  scheduler or an assistant.
+- **Hard checks are never overridable.** Soft checks (a wet lawn, a firmware update) can be overridden by a person,
+  never by the scheduler, an assistant or an API token.
 - **During a run (guards, every 5 s):** a person or pet on a yard camera, rain starting, or everyone leaving → pause,
   dock or notify, per setting. With control off they only notify. **Resuming after a guard pause is off unless the
   owner turns it on** (`guard_resume`; [ADR 0005](decisions/0005-guard-resume-opt-in.md)).
@@ -392,7 +401,8 @@ interlocks for that command.
 
 ### 10.4 Capture console
 Read commands (`get_*`, `read_*`) can be sent freely. Write commands are used only after they have been captured
-from the app and replayed safely (§14). **`cmd_vel` is hard-blocked**, and motor commands seen from the app (such
+from the app or read statically from it ([ADR 0014](decisions/0014-commands-from-captures-or-static-reads.md)), and
+replayed safely (§14). **`cmd_vel` is hard-blocked**, and motor commands seen from the app (such
 as `cmd_roller`) are never sent.
 
 ---

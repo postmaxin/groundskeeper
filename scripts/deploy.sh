@@ -24,9 +24,9 @@ BUILD=$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- app catalog web do
 TAG=$(date +%Y%m%d-%H%M%S)
 
 # Two checks against the panel that is running now (skipped when it cannot be reached, e.g. it is down):
-# 1. no deploy mid-mow: a restart takes the guards and the stall alert away for ~10 s (run 4 had five);
+# 1. no deploy mid-mow: a restart takes the guards and the stall alert away for ~10 s each time;
 # 2. no rollback: several sessions deploy from their own worktrees, and a tree without the live build's commit
-#    would silently replace it (2026-10-10 13:10).
+#    would silently replace it (it has happened).
 if [ "${FORCE:-}" != 1 ]; then
   # /health says "busy" without signing in; panels from before sign-in (no "busy") answer /api/status instead.
   HEALTH=$(curl -fsS -m 5 "$PANEL/health" 2>/dev/null || true)

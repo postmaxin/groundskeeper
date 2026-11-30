@@ -119,7 +119,7 @@ def analyze(points: list[dict], areas: list[dict], nogos: list[list[tuple[float,
     """points: telemetry rows with ts, x, y, rtk_status. areas: [{id, name, poly}] in local metres. before: the
     tracks of earlier runs of the same plan session (a resume that was not joined onto them, e.g. after an overnight
     pause): what they mowed with a fix is done, so it is neither a gap nor unknown here, and it is left out of this
-    run's coverage share (covered_before_m2 says how much). Run 7 (2026-10-18) showed run 6's 10 % as gaps."""
+    run's coverage share (covered_before_m2 says how much). Else a resume shows the earlier run's mowing as gaps."""
     radius = deck_m / 2
     covered, unknown = sweep(points, radius, cell)
     done_before = set()

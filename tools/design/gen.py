@@ -795,7 +795,7 @@ page("Maintenance", "Maintenance", "",
 
 # ---------------------------------------------------------------- Health
 page("Health", "Health", "",
-     '<h1 class="h1">Health</h1>' + chip("Snapshot 2026-09-30 21:31") + chip("No active errors", "#8BD49A") + chip("1 to watch", "#F0B955"),
+     '<h1 class="h1">Health</h1>' + chip("Snapshot 2026-01-15 10:04") + chip("No active errors", "#8BD49A") + chip("1 to watch", "#F0B955"),
      """<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding:20px 24px;align-items:start">
 <section class="card"><p class="label">Positioning</p><div class="big" style="color:#F0B955">No RTK fix</div>
 <div class="muted" style="font-size:12.5px;margin-bottom:8px">Single-point (GGA 1) while docked. Check whether that's normal at idle.</div>
@@ -893,7 +893,7 @@ page("Lab", "Protocol Lab", LAB_CSS,
     return {
       accent,
       sessions: [
-        { id: 'C1', status: 'done', what: 'Smart Vision opened', meta: '2026-09-30 21:31 · both brokers', ...done, ...sel },
+        { id: 'C1', status: 'done', what: 'Smart Vision opened', meta: '2026-01-15 10:04 · both brokers', ...done, ...sel },
         { id: 'C2', status: 'planned', what: 'Add and delete a test no-go zone', meta: 'learns the map write', ...planned, ...rest },
         { id: 'C3', status: 'planned', what: 'Nudge and revert an area edge', meta: 'learns the area write', ...planned, ...rest },
         { id: 'C4', status: 'planned', what: 'Create, edit, delete a plan', meta: 'learns plan CRUD', ...planned, ...rest },
@@ -902,16 +902,16 @@ page("Lab", "Protocol Lab", LAB_CSS,
         { id: 'C7', status: 'planned', what: 'Spot or waypoint mow', meta: 'unlocks gap touch-ups', ...planned, ...rest }
       ],
       msgs: [
-        { t: '21:31:13.570', b: 'cloud', topic: 'app/set_working_state', p: '{"state":1}', color: app },
-        { t: '21:31:43.047', b: 'cloud', topic: 'app/cmd_vel', p: '{"vel":0.0,"rev":0.0}  blocked', color: '#F5B3A2' },
-        { t: '21:31:43.154', b: 'cloud', topic: 'app/smart_vision_control', p: '{"state":0}', color: app },
-        { t: '21:31:43.839', b: 'cloud', topic: 'device/data_feedback', p: 'Smart vision control command sent: 0', color: fb },
-        { t: '21:31:44.860', b: 'cloud', topic: 'app/read_low_cfd_config', p: '{}', color: app },
-        { t: '21:31:45.503', b: 'cloud', topic: 'device/data_feedback', p: 'area_low_cfd_configs: 3 areas, fusion on', color: fb },
-        { t: '21:31:53.133', b: 'cloud', topic: 'app/read_tow_params', p: '{}', color: app },
-        { t: '21:31:53.405', b: 'cloud', topic: 'device/data_feedback', p: '{"enable":false,"move_speed":0.4}', color: fb },
-        { t: '21:31:56.023', b: 'cloud', topic: 'app/smart_vision_control', p: '{"state":1}', color: app },
-        { t: '21:31:56.491', b: 'cloud', topic: 'device/data_feedback', p: 'Smart vision control command sent: 1', color: fb }
+        { t: '10:04:13.570', b: 'cloud', topic: 'app/set_working_state', p: '{"state":1}', color: app },
+        { t: '10:04:43.047', b: 'cloud', topic: 'app/cmd_vel', p: '{"vel":0.0,"rev":0.0}  blocked', color: '#F5B3A2' },
+        { t: '10:04:43.154', b: 'cloud', topic: 'app/smart_vision_control', p: '{"state":0}', color: app },
+        { t: '10:04:43.839', b: 'cloud', topic: 'device/data_feedback', p: 'Smart vision control command sent: 0', color: fb },
+        { t: '10:04:44.860', b: 'cloud', topic: 'app/read_low_cfd_config', p: '{}', color: app },
+        { t: '10:04:45.503', b: 'cloud', topic: 'device/data_feedback', p: 'area_low_cfd_configs: 3 areas, fusion on', color: fb },
+        { t: '10:04:53.133', b: 'cloud', topic: 'app/read_tow_params', p: '{}', color: app },
+        { t: '10:04:53.405', b: 'cloud', topic: 'device/data_feedback', p: '{"enable":false,"move_speed":0.4}', color: fb },
+        { t: '10:04:56.023', b: 'cloud', topic: 'app/smart_vision_control', p: '{"state":1}', color: app },
+        { t: '10:04:56.491', b: 'cloud', topic: 'device/data_feedback', p: 'Smart vision control command sent: 1', color: fb }
       ],
       cats: [
         { name: 'read', bg: '#1F3A28', fg: '#B6E6C0', cmds: 'get_device_msg · get_map · read_all_plan · read_gps_ref · read_low_cfd_config · read_tow_params' },
