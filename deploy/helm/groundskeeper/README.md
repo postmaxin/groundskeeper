@@ -8,7 +8,10 @@ imagery) is configured in the panel's **Settings** UI after it starts — not in
 > issue for a problem with the chart and say it is about the Helm chart.
 
 > Groundskeeper controls a machine with blades and stores the location of a home. Control, map writing, guard
-> auto-resume and assistant commands are **off** on a new install; turn them on deliberately in **Settings → Safety**.
+> auto-resume, assistant commands, the MCP server, robot video and the metrics endpoint are **off** on a new install;
+> turn them on deliberately: control, map writing and assistant commands in **Settings → Safety**, guard
+> auto-resume in **Run rules**, robot video in **Robot**, metrics in **Access**, and the MCP server by making a token
+> in **AI assistant**.
 
 ## Install
 
@@ -34,7 +37,7 @@ kubectl -n groundskeeper port-forward svc/groundskeeper 8425:8425
 | `image.tag` | `""` (chart `appVersion`) | Image tag |
 | `port` | `8425` | Panel HTTP port (container + service) |
 | `puid` / `pgid` | `1000` | uid/gid the panel runs as; owns `/data` |
-| `env` | `{}` | Extra plain env vars (secrets go via `envFrom`) |
+| `env` | `{}` | Extra plain env vars (secrets go via `envFrom`). `TZ` is the scheduler's clock (see below) |
 | `envFrom` | `[]` | Env from Secrets/ConfigMaps (e.g. a Home Assistant token) |
 | `persistence.enabled` | `true` | Create a PVC for `/data` |
 | `persistence.storageClass` | `""` | `""` = cluster default |
@@ -48,6 +51,9 @@ kubectl -n groundskeeper port-forward svc/groundskeeper 8425:8425
 | `resources` | `{}` | Container resources |
 | `podSecurityContext` / `securityContext` | `{}` | See below |
 | `nodeSelector` / `tolerations` / `affinity` | — | Scheduling |
+
+Schedule windows use the container's clock, which is UTC unless you set `TZ`, for example
+`--set env.TZ=America/Chicago`.
 
 ## Running non-root
 

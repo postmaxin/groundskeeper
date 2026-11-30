@@ -8,7 +8,7 @@ Every request passes, in order:
 then goes out through app.link.RobotLink (the Yarbo cloud, the only route to the robot) and is written to the audit
 log with its route and result, whatever happened.
 
-The robot sends no reply to run commands (seen 2026-10-05: nothing for start_plan or pause on either broker), so a
+The robot sends no reply to run commands (nothing comes back for start_plan or pause on either broker), so a
 command is confirmed by the robot's state changing the way the command should change it (CONFIRM below).
 """
 import asyncio
@@ -54,6 +54,9 @@ KEEP_AWAKE_ENDS_ON = ("Robot online", "Route to the robot", "Within the time lim
 # Set only while Controller.keep_awake is sending (per task): a keep-awake from anywhere else (/api/control/send, say)
 # has no window, so it is refused, and every beat gets the rate limit and the jitter.
 _IN_BEAT = contextvars.ContextVar("keep_awake_beat", default=False)
+# Set while Controller.send reads the context for a start: the plan's head labels are then read from the robot's area
+# records, not only from the map the panel last read, so a relabel in the app counts at once (ADR 0015).
+FRESH_LABELS = contextvars.ContextVar("fresh_labels", default=False)
 
 GATE_DEFAULTS = {
     "min_battery_pct": 30,
@@ -77,6 +80,99 @@ ONLINE_S = 120                      # a report older than this no longer says wh
 SNOW_BLOWER = 1                     # HeadMsg.head_type of the only head that relaxes a mowing rule (ADR 0009)
 NOT_FOR_SNOW = "not for the snow blower"
 START_PERCENT_MAX = 99              # a start point is 1..99 % of the plan; 100 would be a start with nothing left
+
+
+# An area's `labels` say which heads it is for, in the robot's head numbers (docs/dev/map-writes.md; [static read] app
+# 3.19.10: 1 snow blower, 2 blower, 3 lawn mower, 4 Smart Cover). The heads with no label of their own in the app are
+# left out, so a plan for them is "not known", never refused: Mower Pro (5) and Lawn Mini (10) are lawn mowers.
+AREA_LABELS = {1: "snow blower", 2: "blower", 3: "lawn mower", 4: "Smart Cover", 99: "trimmer"}   # 99: path memory
+HEAD_LABEL = {1: 1, 2: 2, 3: 3, 4: 4, 5: 3, 10: 3}     # Mower Pro, Lawn Mini: lawn mower (inferred for the Lawn Mini)
+
+
+def plan_heads(plan: dict, area_labels: dict) -> set:
+    """The head labels of a plan's areas (the union; an area with no labels adds none)."""
+    out = set()
+    for aid in (plan or {}).get("areaIds") or []:
+        out.update(x for x in area_labels.get(aid) or () if type(x) is int)
+    return out
+
+
+def plan_runs_with(plan: dict, area_labels: dict) -> set | None:
+    """The head labels the plan can run with: those every labelled feature carries (ADR 0015). None when none of its
+    features is labelled, so the map can't say; an empty set when its features share no head."""
+    sets = [set(x for x in area_labels.get(aid) if type(x) is int) for aid in (plan or {}).get("areaIds") or []
+            if area_labels.get(aid)]
+    return set.intersection(*sets) if sets else None
+
+
+# A sidewalk's `head_type` as the area label it counts as in a plan ([static read] app 3.19.10: 1 sidewalk, for the
+# snow blower; 4 patrol line, the Smart Cover's; 99 path memory, the trimmer's: no area label of its own, so it counts
+# as 99, which no other head is, and a path memory plan is refused with any other head on).
+SIDEWALK_LABEL = {1: [1], 4: [4], 99: [99]}
+
+
+def sidewalk_ids(map_raw: dict | None) -> set:
+    return {s["id"] for s in (map_raw or {}).get("sidewalks") or [] if isinstance(s, dict) and type(s.get("id")) is int}
+
+
+def area_labels(map_raw: dict | None) -> dict:
+    """{feature id: [labels], or None where they aren't known} for what a plan's `areaIds` can name: areas (their
+    labels; None where the map leaves them out) and sidewalks (by their head_type, SIDEWALK_LABEL). The app puts a
+    sidewalk's id in a plan's areaIds ([static read] app 3.19.10). An id without an int is left out; an id that names
+    both an area and a sidewalk is None (which one the plan means can't be told: the check fails closed). None is
+    "not known", never "no labels" ([] is that)."""
+    out = {a["id"]: (list(a["labels"]) if isinstance(a.get("labels"), list) else None)
+           for a in (map_raw or {}).get("areas") or [] if isinstance(a, dict) and type(a.get("id")) is int}
+    for s in (map_raw or {}).get("sidewalks") or []:
+        if not isinstance(s, dict) or type(s.get("id")) is not int:
+            continue
+        label = SIDEWALK_LABEL.get(s.get("head_type")) if type(s.get("head_type")) is int else None
+        out[s["id"]] = None if s["id"] in out else (list(label) if label is not None else None)
+    return out
+
+
+def unread_areas(plan: dict | None, labels: dict) -> list:
+    """The plan's areas whose labels are not known: not on the map, or not read (None)."""
+    return [aid for aid in (plan or {}).get("areaIds") or [] if labels.get(aid) is None]
+
+
+def head_check(plan: dict | None, labels: dict, head_type, head_age_s, walks=()) -> tuple:
+    """(ok, detail, hard) for "Plan is for the attached head". Hard: a plan with any labelled feature whose labels
+    leave out the attached head is a refusal, so a mow plan never starts with the snow blower on, nor a plan mixing
+    lawn and snow areas (ADR 0015); unlabelled features add nothing either way. A head that isn't
+    known (none reported, not a whole number, a negative code, a report past the Robot online limit, or from the
+    future) fails closed, as Robot online would; so does a plan area whose labels could not be read (not on the map,
+    or left out of it and the robot's area records not read). Listed as not known, not blocking, only where nothing
+    could tell: a head with no label of its own in the app (the labels say nothing about it), or a plan none of whose
+    areas is labelled (blocking those would stop every start on such a robot or map)."""
+    heads = plan_heads(plan, labels)
+    age_ok = isinstance(head_age_s, (int, float)) and not isinstance(head_age_s, bool) and 0 <= head_age_s < ONLINE_S
+    if type(head_type) is not int or head_type < 0 or not age_ok:
+        return None, "the attached head is not known (no recent report of it)", True
+    want = HEAD_LABEL.get(head_type)
+    if want is None:
+        return None, "not known: the attached head has no area label", False
+    unread = unread_areas(plan, labels)
+    if unread:                               # fail closed: an area whose labels could not be read may be another head's
+        return None, f"the heads of area or sidewalk {', '.join(map(str, unread))} could not be read", True
+    if not heads:
+        return None, "not known: none of the plan's areas is labelled for a head", False
+    attached = AREA_LABELS[want]
+    # A plan with sidewalks is for their head (the plan editor makes it so; one made in the app may mix): the attached
+    # head must be the sidewalks', whatever its areas say.
+    walk_heads = {x for aid in (plan or {}).get("areaIds") or [] if aid in set(walks) for x in labels.get(aid) or ()}
+    if walk_heads and want not in walk_heads:
+        names = ", ".join(AREA_LABELS.get(x, f"head {x}") for x in sorted(walk_heads))
+        return False, f"{attached} attached, but the plan's sidewalks are for {names}", True
+    names = ", ".join(AREA_LABELS.get(x, f"head {x}") for x in sorted(heads))
+    other = [aid for aid in (plan or {}).get("areaIds") or []          # labelled, but not for the attached head
+             if labels.get(aid) and want not in {x for x in labels[aid] if type(x) is int}]
+    if not other:
+        return True, f"{attached} attached; the plan is for {names}", True
+    if want in heads:
+        return False, (f"{attached} attached, but area or sidewalk {', '.join(map(str, other))} of the plan is for "
+                       f"another head (the plan is for {names})"), True
+    return False, f"{attached} attached, but the plan's areas are for {names}", True
 
 
 def snow_blower(head_type, snapshot_age_s) -> bool:
@@ -205,6 +301,10 @@ def check(cmd: str, args: dict, ctx: dict, cfg: dict, actor: str) -> list[dict]:
     plan_ids = {p.get("id") for p in ctx["plans"]}
     pid = plan_id_of(args)
     add("Plan exists", pid is not None and pid in plan_ids, f"plan {args.get('plan_id')}")
+    plan = next((p for p in ctx["plans"] if p.get("id") == pid), None)
+    ok, detail, hard = head_check(plan, ctx.get("area_labels") or {}, ctx.get("head_type"), ctx.get("head_age_s"),
+                                  ctx.get("sidewalk_ids") or ())
+    add("Plan is for the attached head", ok, detail, hard=hard)
     if args.get("start_percent") is not None:
         # Listed only when a start point was asked for. Anything but a whole number in range is refused, never
         # rounded or clamped into one: the robot would start somewhere nobody chose.
@@ -353,7 +453,7 @@ class Controller:
 
     async def _watch_late(self, cmd: str, rowid: int, logged: dict, res: dict, last: dict) -> None:
         """After "no change seen": keep looking, quietly, up to LATE_WATCH_S from the send. In the weak patch the robot
-        can act a minute late (run 4: Return to dock at 15:26:14 marked unconfirmed at 45 s, heading home ~15:27:20).
+        can act a minute late (a Return to dock marked unconfirmed at 45 s, with the robot heading home a minute later).
         The first verdict stands for anything that acted on it (the guards retry on it); this only sets the record
         straight. Nothing is sent."""
         timeout, test, meaning = CONFIRM.get(cmd, (15, None, ""))
@@ -532,7 +632,11 @@ class Controller:
                 if cmd == KEEP_AWAKE and self.light_context is not None:
                     ctx = dict(self.light_context())
                 else:
-                    ctx = await self._context(args)
+                    fresh = FRESH_LABELS.set(cmd == "start_plan")
+                    try:
+                        ctx = await self._context(args)
+                    finally:
+                        FRESH_LABELS.reset(fresh)
                 if cmd == KEEP_AWAKE:           # the window is the server's own record, never the request's
                     since = self._awake_since if _IN_BEAT.get() else None
                     ctx["awake_for_s"] = None if since is None else time.monotonic() - since

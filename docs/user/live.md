@@ -24,8 +24,9 @@ On a phone, in either layout, while a run is going the emergency buttons are pin
 row (**Pause** or **Resume**, **Stop**, **Dock**), just above the page bar, so they stay one tap away wherever you
 have scrolled; the Control card then has nothing left to show and steps aside. Docked or
 idle there is no bar. At rest there is no status card either: the robot's state and battery are in the top bar and
-the Control card's header. **Lawn conditions** folds to one line on a phone (the state and what it means); tap it for
-the rules and readings.
+the Control card's header. It stays while charging has something to say (a charging problem or a no-charging
+period) or a firmware update is under way. **Lawn conditions** folds to one line on a phone (the state and what it
+means); tap it for the rules and readings.
 
 The bar at the top of every page: problems first, tinted in their colour (a robot error, a guard, a run waiting
 for you). Then the switches, **Control** (and **Map writing** in Map Studio): click to switch one off; switching it
@@ -39,9 +40,14 @@ they are all spelled out again, and the ones that aren't fine say why. A grey RT
 In the **Camera** layout the small map always shows the whole yard: it refits whenever its card changes size and
 cannot be panned or zoomed. **Map layout** gives the full map.
 
-Map colours: mowing areas white, no-go zones red hatched, no-vision zones blue dashed, the electric fence yellow,
-pathways grey roads. The track: green RTK fixed, amber float, red-orange single point. Gaps and off-plan stretches
-are pink, edge passes violet.
+Map colours: areas take the colour of the heads they are for (their labels in the Yarbo app or Map Studio): lawn
+mower green, snow blower ice blue, blower amber, Smart Cover violet; an area for two heads has the second dashed over
+the first, and one with no heads set a dashed white line. Live fades the areas that aren't for the head on the robot
+(Map Studio shows them all alike). No-go zones red hatched, no-vision zones blue dashed, the electric fence yellow,
+pathways grey roads. A snow-throw direction line, drawn along an area's, pathway's or sidewalk's edge in the Yarbo
+app, is an ice-blue line with small arrowheads pointing the way it was drawn (the legend's **Snow throw**, shown when
+the map has one; Map Studio draws it the same way). The track: green RTK fixed, amber float, red-orange single point.
+Gaps and off-plan stretches are pink, edge passes violet.
 
 - **Map:** the robot (sky blue and pulsing while it works, amber when held mid-plan, with an arrowhead pointing
   where it is heading), its areas, no-go zones, pathways and today's track. **Colour** switches the track between RTK fix quality and edge passes; the legend at
@@ -72,7 +78,7 @@ are pink, edge passes violet.
   Back (each pick switches the cameras on again: the robot stops its video when the last viewer leaves a camera).
   The state beside the title is *Connecting*, *Waiting for the robot*, *Live* or an error with **Try again**.
   An error says which step failed and a short reason, such as "Joining failed: OperationError".
-  - The tile works with the panel opened over plain http at its LAN address (`http://<server>:8427`) as well as
+  - The tile works with the panel opened over plain http at its LAN address (`http://<server>:8425`) as well as
     over https: it only watches, so it never asks for the browser's camera or microphone, which browsers allow
     only on https or localhost. Over plain http the panel hands the browser the stream's token and key
     unencrypted, as it does everything else, so anyone on the same network can read them: use https on a network
@@ -126,22 +132,26 @@ are pink, edge passes violet.
       ([AgoraIO/agora-rtc-web#15](https://github.com/AgoraIO/agora-rtc-web/issues/15)).
     - Not yet looked at on a phone.
     - Tried with one robot and one viewer at a time.
-- **Control card:** shows only what the robot can do now. Docked or idle: the plan, its areas, **Start** and the
-  start checks. During a run: the plan's progress, **Pause** (or **Resume** while it
-  is paused, then the main button) and **Return to dock**, and **Stop** on a row of its own. A button the state rules
-  out is left out, not greyed; when the robot's state is not known, every button shows and the checks decide. Where
-  the emergency buttons are on screen (the Camera layout, a phone during a run), the card leaves its run buttons out.
-  The start confirmation has **Start at**, to start the plan part-way through and finish a mow that was stopped:
-  **The beginning** (the default) or **Part-way**, which opens a box for the percentage, a whole number from 1 to 99.
-  When the newest run was this plan and ended early, the box is filled in with how far it got. That figure is the
-  robot's own last progress reading (area done of the plan's area, read once a minute), rounded down. Whether the robot measures a start point the same way has not been checked on a robot yet,
-  so type a little less for more overlap. It is not offered after a run this panel started part-way, or one the panel
-  stopped watching before it ended. Typing a start point runs the checks again for it, and it holds for that one
-  start: the next confirmation is back at the beginning. Scheduled starts always begin at the beginning. Only a
-  stopped or ended plan needs this: a paused one has **Resume**.
-  The checks show as one line: a green dot and "All 12 start checks pass", or how many pass, with each one that fails
-  spelled out under it with its reason (a soft one says you can start anyway). **Show all** opens the full list.
-  Needs control switched on ([Safety](#help/safety)).
+- **Control card:** shows only what the robot can do now. Docked or idle: the plan, its areas, **Start** and the start
+  checks. During a run: the plan's progress, **Pause** (or **Resume** while it is paused, then the main button) and
+  **Return to dock**, and **Stop** on a row of its own. A button the state rules out is left out, not greyed; when the
+  robot's state is not known, every button shows and the checks decide. Where the emergency buttons are on screen (the
+  Camera layout, a phone during a run), the card leaves its run buttons out. The plan list holds only the plans that can
+  run with the head on the robot, named with the heads their areas are labelled for in the Yarbo app or in [Map
+  Studio](#help/studio) (a mow plan isn't offered with the snow blower on, nor a plan mixing heads). A plan whose
+  areas have no labels stays listed.
+  When no plan fits the head, the card says so. Schedule lists every plan with its heads. The start confirmation
+  has **Start at**, to start the plan part-way through and finish a mow that was stopped: **The beginning** (the
+  default, 0 %) or **Part-way**, which opens a box for the percentage, a whole number from 1 to 99. When the newest run
+  was this plan and ended early, the box is filled in with how far it got. That figure is the robot's own last progress
+  reading (area done of the plan's area, read once a minute), rounded down. Whether the robot measures a start point the
+  same way has not been checked on a robot yet, so type a little less for more overlap. It is not offered after a run
+  this panel started part-way, or one the panel stopped watching before it ended. Typing a start point runs the checks
+  again for it, and it holds for that one start: the next confirmation is back at the beginning. Scheduled starts always
+  begin at the beginning. Only a stopped or ended plan needs this: a paused one has **Resume**. The checks show as one
+  line: a green dot and "All *n* start checks pass" (a start point adds one; a check you switched off is still listed
+  and says so), or how many pass, with each one that fails spelled out under it with its reason (a soft one says you can
+  start anyway). **Show all** opens the full list. Needs control switched on ([Safety](#help/safety)).
 - **Ready to start:** runs every check a start would face and sends nothing. When a start would be refused it says
   why and what fixes it ("Can't start: the lawn is not dry"), with every check one click further.
 - **Why it stopped:** when the robot paused itself (bumper, emergency stop, rain, a fault) or the last run ended

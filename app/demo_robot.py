@@ -220,6 +220,16 @@ def pathway_params(pid: int) -> dict:
             "turn_type": 0}
 
 
+def snow_params() -> dict:
+    """read_area_params / read_pathway_params / read_sidewalk_params: the demo's snow settings were never saved, so it
+    answers id 0 (the robot's defaults) for every feature, the record itself as `data` like the answer captured in #131.
+    The values are made up within the app's ranges."""
+    first = {"roller_speed": 1700, "pitch_0_angle": 42, "pitch_45_angle": 10, "land_push_pod_place": 10,
+             "plan_speed": 0.4, "heavy_snow_mode": False}
+    return {"id": 0, "gap": 0.45, "clean_times": 1, "route_offset_enable": False, "first_clean_params": first,
+            "double_clean_params": {**first, "roller_speed": 1300}}
+
+
 def low_cfd_config() -> dict:
     return {"area_low_cfd_configs": {str(a[0]): {"area": round(area_m2(offset(a[2], 0.3)), 1),
                                                  "area_max_low_cfd_dis": 50.0, "path_max_low_cfd_dis": 10.0}
@@ -643,6 +653,8 @@ class DemoTransport:
             return 0, "", pathway_params(pid)
         if cmd == "read_deadend_params":
             return -1, "dead end not found", None
+        if cmd in ("read_area_params", "read_pathway_params", "read_sidewalk_params"):
+            return 0, "", snow_params()
         if cmd == "read_tow_params":
             return 0, "", {"enable": False, "move_speed": 0.3}
         if cmd == "get_all_map_backup":

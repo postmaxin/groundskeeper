@@ -2,7 +2,7 @@
 
 A run is one plan session: from the moment the robot starts moving until its plan is over. It survives a pause
 (guard, phone app or panel) and a mid-plan charging break, so a resume continues the same run instead of opening a
-new one. The signals, checked against the 2026-10-05 recorded runs:
+new one. The signals, checked against recorded runs:
 
 * StateMSG.planning_paused: 0 = no paused plan, 1 = paused (stays 1 while the paused plan waits, even after
   working_state drops to 0), 2 = parked on the charger in the middle of a plan (it goes back out afterwards);
@@ -125,8 +125,8 @@ class PlanStatus:
     @property
     def complete(self) -> bool:
         """Best effort: at least 90 % of the plan's area done; only when the robot gives no progress, every area of
-        the plan reported finished. finishIds alone is not trusted: run 4's area 11 was listed finished while it was
-        still being mowed (15:00-15:15), which would have ended a one-area plan as "plan finished"."""
+        the plan reported finished. finishIds alone is not trusted: an area can be listed finished while it is
+        still being mowed, which would end a one-area plan as "plan finished"."""
         pct = self.progress_pct
         if pct is not None:
             return pct >= 90
@@ -203,7 +203,7 @@ class RunDetector:
             return "end"
         if self.held_since is not None:
             # It was held mid-plan a moment ago. Leaving a charging break the robot shows "no plan" for a few
-            # seconds before it drives out (run 4, 20:36): that blip must not end the run.
+            # seconds before it drives out: that blip must not end the run.
             if self.unheld_at is None:
                 self.unheld_at = ts
             if ts - self.unheld_at < PLAN_BLIP_S:

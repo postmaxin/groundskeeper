@@ -1,4 +1,4 @@
-"""Dead ends (captured 2026-10-11, app-edit-1791752041): added, replaced and deleted like pathways with save_deadend /
+"""Dead ends (captured 2026-10-11): added, replaced and deleted like pathways with save_deadend /
 del_deadend, their own settings carried over to a replacement and edited with save_deadend_params, every write read
 back. The fake robot answers as the real one did: the saved dead end in the reply, its start linked to the area it
 starts in, read_deadend_params id 0 (defaults) until the settings are saved."""

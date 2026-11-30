@@ -108,7 +108,7 @@ def test_off_stores_nothing_and_other_clients_answers_are_neither_timed_nor_kept
 
 
 def test_late_and_repeated_answers_are_counted_not_placed(tmp_path):
-    """Run 4, 2026-10-10: answers 30-60 s late while mowing, sometimes twice ~0.1 s apart."""
+    """Answers can come late while mowing, sometimes twice in quick succession."""
     st = Store(str(tmp_path))
     r = bare(st, st.start_run(1000, 5, None))
     st.set_setting("wifi_survey", "on")

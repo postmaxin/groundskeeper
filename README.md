@@ -131,6 +131,8 @@ More: [AI assistants (MCP)](docs/user/mcp.md).
 - **Robot:** health, maintenance timers and an event log of everything sent or refused.
 - **Integrations, all optional:** Home Assistant (sensors, presence, notifications), Frigate, a Tempest weather
   station, and AI assistants over MCP.
+- **Also:** the robot's own cameras in the browser, a Wi-Fi scan and join for the robot, OpenID Connect sign-in and
+  Prometheus metrics.
 
 ## Quick start
 
@@ -146,7 +148,7 @@ comes from your account), the imagery, cameras, Home Assistant and safety settin
 `./data`. It includes your yard's location, so back it up and keep it private.
 
 **Updating:** run `docker compose pull && docker compose up -d`. To stay on one release line, pin the image tag in
-`docker-compose.yml` (for example `:1.0`). Each release's changes are in the [changelog](CHANGELOG.md) and on the
+`docker-compose.yml` (for example `:0.20`). Each release's changes are in the [changelog](CHANGELOG.md) and on the
 [releases page](https://github.com/Groundskeeper-robot/groundskeeper/releases).
 
 **Testing what's next.** Pre-release images are in their own package, `ghcr.io/groundskeeper-robot/groundskeeper-dev`:
@@ -183,9 +185,9 @@ and can change in any release, patch releases included, so pin the version you d
 - Only five run commands exist: start a plan, pause, resume, stop and dock, plus switching the robot's cameras on and
   keeping it awake for the Cameras tile (people only, cloud only, never off). Manual driving (`cmd_vel`) is blocked for
   good.
-- Every start passes hard interlocks that can't be overridden: the robot is online, it has no active error and
-  enough battery, the phone app isn't driving it, and the yard is clear. Soft checks, such as a wet lawn, need a
-  person to override them.
+- Every start passes hard interlocks that can't be overridden: the robot is online and the panel has a route to it
+  through the Yarbo cloud, the plan is not labelled for another head, it has no active error and enough battery,
+  the phone app isn't driving it, and the yard is clear. Soft checks, such as a wet lawn, need a person to override them.
 - Guards that resume a paused robot on their own are opt-in.
 - Commands go through the Yarbo cloud (the official SDK's route), the only route since firmware V3.14.4x closed the
   robot's own broker. They pass the same checks and are logged.

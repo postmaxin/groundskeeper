@@ -36,7 +36,7 @@ body:
     id: install
     attributes:
       label: How it runs
-      options: [Docker Compose, Unraid, Other Docker, From source]
+      options: [Docker Compose, Unraid, Other Docker, Helm (Kubernetes), pip / uv, From source]
   - type: textarea
     id: logs
     attributes:

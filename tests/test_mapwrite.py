@@ -117,7 +117,7 @@ def test_deleting_an_area_is_refused_before_anything_is_sent(tmp_path):
 
 
 def test_unsendable_changes_do_not_block_the_rest_and_stay_in_the_draft(tmp_path):
-    """2026-10-06: an unsendable change used to block a whole draft. Now the sendable part goes out, the rest is
+    """An unsendable change used to block a whole draft. Now the sendable part goes out, the rest is
     laid back on top of the robot's new map (here: deleting an area, which the panel never sends)."""
     base, draft = a_draft()
     draft, _ = ms.apply_edit(draft, {"op": "delete", "kind": "areas", "id": 1}, REF)

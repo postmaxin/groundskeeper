@@ -1,4 +1,4 @@
-"""Run totals from stored rows, robot pose time (2026-10-11 sprint: run 4 lost ~1.1 km to restarts and bunching)."""
+"""Run totals from stored rows, robot pose time (a run's distance can be lost to restarts and bunching)."""
 from app import telemetry
 from app.runs import RunStats, path_length, pose_order
 from app.store import Store
@@ -9,8 +9,8 @@ def row(x, y=0.0, ts=None, odom=None, **kw):
 
 
 def test_odom_time_is_read_in_seconds():
-    t = telemetry.extract({"CombinedOdom": {"x": 1.0, "y": 2.0, "timestamp": 1791692237129.247}})
-    assert abs(t["odom_ts"] - 1791692237.129247) < 1e-6
+    t = telemetry.extract({"CombinedOdom": {"x": 1.0, "y": 2.0, "timestamp": 1757113217129.247}})
+    assert abs(t["odom_ts"] - 1757113217.129247) < 1e-6
 
 
 def test_pose_order_sorts_by_robot_time_and_drops_repeats():
@@ -85,7 +85,7 @@ def test_the_kept_plan_feedback_is_shown_by_shape_or_raw(tmp_path):
     req, r, _ = fake_request(tmp_path)
     with pytest.raises(HTTPException):
         asyncio.run(main.run_plan_feedback(req, 4))
-    r.store.save_version("plan_feedback:4", {"ts": 1791665470.0, "data": {
+    r.store.save_version("plan_feedback:4", {"ts": 1757086450.0, "data": {
         "planId": 1, "areaIds": [11, 34], "path": [{"x": 1.0, "y": 2.0, "phi": 0.1}, {"x": 1.5, "y": 2.0, "phi": 0.1}]}})
     got = asyncio.run(main.run_plan_feedback(req, 4))
     assert got["shape"] == {"planId": "int", "areaIds": {"list": 2, "item": "int"},

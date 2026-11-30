@@ -1,4 +1,4 @@
-"""HA publishing: a null state and one refused entity do not stop the rest (run 4 review, 2026-10-10)."""
+"""HA publishing: a null state and one refused entity do not stop the rest."""
 import asyncio
 
 import httpx

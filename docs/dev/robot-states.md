@@ -198,16 +198,17 @@ The app's diagnosis page **[static read]**: "Quality" is `combined_odom_confiden
 
 ## 4. Observations from recorded runs
 
-- A real stuck spot was the slowest 3 m cell of the yard: 79 % of its samples steeper than 12°, 19 % without an RTK
+- A real stuck spot can be the slowest 3 m cell of a yard: most of its samples steep, many without an RTK
   fix. Slope and a weak fix together. The robot's `stuck` flag never fired; the panel's stall rule would have within
   about 2.5 minutes.
 - "Spinning without progress" (wheels travelling ≥ 10 m in 60 s while the robot moves < 1.5 m) marks traction loss.
-- Reversing hot spots (cells where 20–25 % of samples have both wheels backwards) are tight turns or obstacle
+- Reversing hot spots (cells where many samples have both wheels backwards) are tight turns or obstacle
   bypasses: worth watching, not necessarily a problem.
 - Samples on the charger (RTK single, corrections late) look like a weak-positioning spot; the panel skips docked and
   charging samples.
-- Link and position: RTK was not fixed in 2.8 % of samples at HaLow ≤ −82 dBm, 0.9 % at −82…−77 and 0.6 % above
-  −77. Corrections were almost always 0–3 s old. Most gaps of more than 3 s in the robot's data start at
+- Link and position: RTK loses its fix most often at HaLow ≤ −82 dBm, less between −82 and
+  −77, and least above −77.
+  Corrections are almost always only seconds old. Most gaps of more than 3 s in the robot's data start at
   HaLow ≤ −82 dBm, the 4G-fallback level.
 - A low-battery dock mid-plan is a charging break: the plan stays open (`planning_paused` 2) and the robot drives
   back out by itself once charged, including after dark. A `cmd_recharge` sent mid-plan instead docks the robot and

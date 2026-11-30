@@ -146,7 +146,7 @@ async function renderHelp(sub) {
       h("ul", { class: "helplist" }, ...idx.pages.map((p) => h("li", null, h("a", { href: `#help/${p.id}` }, p.title)))));
     return;
   }
-  body.append(h("p", { class: "muted" }, "Loading…"));
+  body.append(stateLine("loading", "Loading…"));
   try {
     const p = await getJSON(`/api/help/${encodeURIComponent(pageId)}`);
     body.replaceChildren(...renderMarkdown(p.markdown));

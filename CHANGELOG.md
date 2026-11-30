@@ -5,6 +5,14 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ## Unreleased
 
+### Added
+
+- **An optional Bluetooth route behind the panel's one doorway** (part of #73): off by default (`ble_enabled`) and
+  with no Bluetooth driver yet, so nothing changes for anyone. It is only a second path for run commands and reads
+  when the cloud is down; map writes, `cmd_vel` and the camera keep-awake never use it. See ADR 0017.
+
+## 0.20.4 — 2026-11-29
+
 ### Security
 
 - **A command can no longer shorten the yard check's look-back.** A start or resume sent to `POST /api/control/send`
@@ -16,6 +24,32 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ### Added
 
+- **Snow settings in Map Studio, read only** (#131). The Snow tab of a snow blower area, of a pathway and of a snow
+  blower sidewalk (which now has settings at all) reads them from the robot: per pass the auger speed mode, the
+  deflector angle, the auger minimum height, the moving speed and the cleaning mode (a second pass when Work twice is
+  on), and the area's overlap. Each value shows the number the robot stores and the app's name for it where the panel
+  can tell; Fine control adds the robot's other values. They are changed in the Yarbo app. The reads and their names
+  come from a reading of the app's code and an older recording of the app (#131), not yet from a robot on current
+  firmware, so a value the panel can't place is shown as the number it is.
+- **Sidewalks in plans.** Map Studio → Plans lists the robot's snow sidewalks beside the areas, each row with the
+  heads it is for, and names every sidewalk in the plan list. A plan's sidewalks decide its head: a plan with a
+  sidewalk is a snow plan, and the panel refuses one with an area for another head. The editor asks the panel after
+  each change (`POST /api/plans/check`, nothing sent) and shows why a plan would be refused. **Send to robot…** now
+  asks first, and deleting a plan asks in the panel's own dialog instead of the browser's.
+- **Areas are coloured by head on the map.** Lawn mower green, snow blower ice blue (blower amber, Smart Cover violet),
+  from each area's labels; an area for two heads shows both, one with no heads set a dashed line. Live fades the areas
+  that aren't for the head on the robot, so with the snow blower on the snow areas stand out. The legend says Mow area
+  and Snow area.
+- **Set an area's heads in Map Studio.** The selected area shows which heads it is for, as toggles (lawn mower,
+  snow blower, blower, Smart Cover). A change is a draft edit sent like a rename: the robot's own area record with
+  only its `labels` changed, read back, and undone on a mismatch. Replayed on a robot: the change was kept and
+  read back, and putting it back restored the area as it was.
+- **A plan for another head is refused.** A new hard start check, **Plan is for the attached head**, reads each area's
+  head labels (set in the Yarbo app or in Map Studio) and refuses a plan none of whose labelled areas is for the head on
+  the robot, such as a mow plan with the snow blower on, and any start while the head isn't known. Where the map can't
+  say (a head with no label of its own, no labelled area) it is listed as not known and doesn't block. Live's plan list
+  holds only the plans that can run with the attached head and says so when none does; Schedule lists every plan, each
+  with its heads.
 - **Charging problems the robot reports** (#231): *Charging failed* and *Charging delayed* (battery overheating),
   from the official app's own messages, show in the top bar, on Live's status card and in Health → Power; a scheduled
   *No-charging period* shows as plain text on the status card and in Health. Each is an event when the robot enters
@@ -43,12 +77,31 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
   scheduler and an assistant cannot. The panel only listens (from a static read of the official app): it sends
   nothing about updates.
 
-- **An optional Bluetooth route behind the panel's one doorway** (part of #73): off by default (`ble_enabled`) and
-  with no Bluetooth driver yet, so nothing changes for anyone. It is only a second path for run commands and reads
-  when the cloud is down; map writes, `cmd_vel` and the camera keep-awake never use it. See ADR 0015.
-
 ### Changed
 
+- **A scheduled start takes two taps.** The "Ready to start" card's **Start it**, on Live and Schedule, arms on the
+  first tap (amber, for 4 seconds) and starts the robot on the second, like Pause and Stop. One click no longer moves
+  the robot. In Map Studio, saving a shape's mow settings, undoing that save and **Save now** (a robot backup) ask
+  first, as sending a draft and saving a plan already did.
+- **A plan mixing heads is refused** (ADR 0015). "Plan is for the attached head" now refuses a plan with any area
+  labelled only for other heads, so a plan with lawn and snow areas starts with neither head; before, one area for
+  the attached head was enough and the others came along. Live no longer offers such a plan. Split it in the app.
+- **A start checks the plan's head labels with the robot** when it is sent: an area relabelled in the Yarbo app since
+  the panel last read the map refuses that start and the map is read again, so the next start judges the new labels
+  (if the robot doesn't answer that read, the map's labels stand).
+- **The Lawn Mini counts as a lawn mower**: mower schedule windows run with it, and a snow plan is refused with it
+  on. A window is matched against the last report that named the head, not an older head the panel still held.
+- **Map Studio's settings come per head, Mow / Blow / Snow.** An area shows the settings of the heads it is for only
+  (a snow blower area no longer opens the mow settings and shows them locked); a pathway, which any head can use,
+  has them all. With more than one there is a tab each, opening on the head on the robot. Only the mow settings are
+  read by the panel yet; the other tabs say they are set in the Yarbo app for now.
+- **Snow-throw directions are lines on the map** (#155). The directions drawn along an area's, pathway's or sidewalk's
+  edge in the Yarbo app were drawn as small filled shapes, and only when they had three points or more. They are now
+  ice-blue lines with arrowheads the way each was drawn, on Live and in Map Studio, with a **Snow throw** key in the
+  legend when the map has one.
+- **The head tabs are tabs for the keyboard too.** One of them is in the Tab order, the Left and Right arrow keys
+  move to the next and open it, and a screen reader hears which is selected.
+- **A plan's route preview no longer says "mowing"**: it gives the km to cover, for a snow plan as for a mow plan.
 - **Live on a phone, tidied** (an audit of the phone layout). The pinned run controls sit above the page bar instead
   of over it, and the camera layout pins them too. Docked or idle there are no emergency buttons (none would do
   anything) and no status card (the state and battery are in the top bar and the Control card's header). During a
@@ -74,6 +127,14 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ### Fixed
 
+- **A scheduled no-charging period shows on Live while the robot is docked** (#248). The status card left it out at
+  rest, though Health and these docs said it was there; the card now stays for anything charging has to say.
+- **A snow plan with a sidewalk is no longer refused.** A plan's `areaIds` can name sidewalks as well as areas (the
+  app puts them there). The start check counted such an id as an area whose heads couldn't be read and refused the
+  start; a sidewalk now counts as the snow blower's (a patrol line as the Smart Cover's), and Live names a plan's
+  sidewalks with its areas.
+- **Events recorded in the same instant show in the order they happened.** The Events list sorted by time
+  alone, so two events with the same timestamp could swap places.
 - **Robot codes read as the official Yarbo app names them** (from a read of app 3.19.10's code; nothing new is sent
   to the robot). Plan error −44 is a collision ("Collision: obstacle in front"), not "WP017 Exceeded boundary": the
   app has no WP017. About 40 more plan and return-to-charge errors now have a name instead of "error −N" (tow mode,
@@ -153,6 +214,26 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ### Documented
 
+- **No specific run is cited in the code or docs any more.** Comments, tests and developer docs that named the
+  maintainer's runs by number, date or time, or quoted readings from one yard, now describe the behaviour instead, and
+  `scripts/check_public.py` refuses a run cited by its number.
+- **Robot commands may come from a static read of the official app** (ADR 0014, superseding ADR 0004). A command,
+  payload or code read from the app's code counts as a source, as a capture does, marked **[static read]** with the
+  app version; a write learned that way is still replayed on a test object before it is used, and a capture that
+  disagrees wins.
+- **Contributor rules brought up to date.** `scripts/check.py` checks what a branch changes (`scripts/check_diff.py`):
+  an added test skip, or an edit to `tests/test_guards.py` unless `GK_GUARD_CHANGE_OK=1`, fails before review; CI's
+  shallow checkout skips that step, so run it locally. `AGENTS.md` now writes down the static-read evidence standard,
+  how a replay on a robot is recorded, which rules a head may relax, the motor commands never sent, when a write may
+  go, and that no specific run is cited in the repo. The developer and user docs list every start check (Route, No
+  write in progress, Plan is for the attached head, No firmware update in progress).
+- **Two decisions recorded.** ADR 0015 records the head check shipped in #249 and #257 (a plan must be for the
+  attached head; the robot's map labels decide; an unknown head or unreadable labels refuse the start, while an
+  unlabelled plan or a head with no label of its own passes as not known). ADR 0016 proposes the snow blower's start
+  rules (#126, #154, #156): only a fresh measured snow depth may start the robot by itself, and no condition loosens a
+  check.
+- **The schedule's time zone.** Window times are in the panel's time zone: `TZ`, or the machine's local time (UTC in
+  the Docker image). The Schedule page and the Helm chart now say so, with `--set env.TZ=...` for a chart install.
 - **Developer docs: static-read leads for #131 and #51 (app 3.19.7).** `docs/dev/map-writes.md` now lists what the
   snow blower area settings page sends in `save_area_params` (fields, ranges, units, the missing
   `rotate_push_pod_place`) and where the app sets the dead-reckoning limits, with `save_low_cfd_config`. It warns that
@@ -247,7 +328,7 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
   See Integrations. Not on the MCP server.
 - **Pre-release images for testing** (`ghcr.io/groundskeeper-robot/groundskeeper-dev`): `:edge` after every merge
   and `:nightly` once a night, in their own package so they never replace `:latest` or a release. Settings → This
-  panel shows the channel beside the version, for example `0.20.4 · nightly · 1a756d0`. See the README.
+  panel shows the channel beside the version, for example `0.20.5 · nightly · 1a756d0`. See the README.
 - **A Cameras tile on Live** shows the robot's own cameras (front, left, right, back), one at a time, while the tile
   is open. It switches the cameras on (Control on, never off), plays the stream with Agora's SDK from this panel
   (the panel asks the SDK not to send usage statistics or upload logs, and switches off its remote configuration; a
@@ -348,7 +429,7 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
   extra row slid under the credit and hid the Signal menu; the credit now sits just above the legend however tall it
   is. Phones show the credit too (it was hidden there), above the legend's row, so **Align** is reachable on a phone;
   there the Problems and Signal boxes now stay one line each in the legend's row instead of wrapping onto two.
-- **The Cameras tile plays over plain http.** Opened at the panel's LAN address (`http://<server>:8427`), it
+- **The Cameras tile plays over plain http.** Opened at the panel's LAN address (`http://<server>:8425`), it
   stopped at "Loading the video library failed: This browser cannot play the robot's video.": browsers hide the
   camera and microphone API on a page that is not https, and the video library's check asked for it though the
   tile only watches. The check now leaves devices out. Joining then failed with "Cannot read properties of
@@ -645,7 +726,7 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 - **Run distances are right, and survive panel restarts.** A run's distance, points, RTK share and battery are now
   worked out from its stored track when it ends, is joined or is closed after a restart. Before, the running totals
   started again at every restart, and they counted positions that arrived out of place after a weak-signal gap as
-  driving. Every stored run is worked out again on upgrade; on a test mow the result came within about 4 % of the
+  driving. Every stored run is worked out again on upgrade; it was checked against the
   wheel odometers.
 - **Positions in the robot's own order.** The panel now stores the robot's own time for each position. Distance and
   coverage use that order, a position that is out of place and back is not counted as driving, and "hard going"

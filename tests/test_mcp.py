@@ -72,7 +72,7 @@ def test_an_assistants_start_counts_every_unknown_as_a_fail():
     from app import control
     ctx = {"snapshot_age_s": 5, "route_state": "connected", "error_code": None, "plans": [{"id": 1}], "battery": 90,
            "running": False, "yard": {"ok": None, "detail": "Frigate unreachable"}, "phone_app_active": None,
-           "conditions": None, "presence": None, "writing": False}
+           "conditions": None, "presence": None, "writing": False, "head_type": 3, "head_age_s": 5.0}
     ok_user, _ = control.verdict(control.check("start_plan", {"plan_id": 1}, ctx, control.GATE_DEFAULTS, "user"), False)
     ok_mcp, why = control.verdict(control.check("start_plan", {"plan_id": 1}, ctx, control.GATE_DEFAULTS, "mcp"), False)
     assert ok_user and not ok_mcp

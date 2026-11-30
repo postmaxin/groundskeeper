@@ -1,6 +1,6 @@
 """Writing a Map Studio draft to the robot (spec §7.4).
 
-Only commands captured from the Yarbo app in session C2 (2026-10-01) are used, with the payloads the app sent:
+Only commands captured from the Yarbo app (2026-10-01) are used, with the payloads the app sent:
 save_nogozone / del_nogozone, save_pathway / del_pathway, save_mower_pathway_params and upload_cloud_map_backup.
 The robot assigns ids itself and returns the saved feature in its reply.
 
@@ -14,17 +14,17 @@ The robot assigns ids itself and returns the saved feature in its reply.
   version stays restorable from Map Studio → History. Adding or deleting an area is not offered: both change ids
   (plans and settings are keyed by them), so they stay in the app.
 * No-vision zones are changed IN PLACE with `save_novisionzone` carrying the zone's id and its whole record (range,
-  ref, name, id, enable, by_pass_level), as the app sent it on 2026-10-10 (capture app-edit-1791655059): switching one
+  ref, name, id, enable, by_pass_level), as the app sent it (a capture of the app, 2026-10-10): switching one
   on or off, reshaping and renaming. The robot answers with the saved zone. A new zone is the same command with
-  "id": -1 (the robot assigns one) and `del_novisionzone` {id} deletes one (app, 2026-10-10 22:29, captures 221-235).
+  "id": -1 (the robot assigns one) and `del_novisionzone` {id} deletes one (a capture of the app, 2026-10-10).
   Adding one always needs the explicit OK (the robot ignores its cameras there). Obstacle bypass (by_pass_level) is
   shown, not changed, until the app's modes are matched (0, 1 and 3 seen).
-* Plans are saved with `save_plan` {id, areaIds, name, enable_self_order}, as the app sent it on 2026-10-10 (capture
-  app-edit-1791687834, a new plan): the app picks the id itself, the next one up. Editing one sends the same command
-  with its id (app-edit-1791688547: a rename). `del_plan` {id} deletes one (same capture). See write_plan() and
+* Plans are saved with `save_plan` {id, areaIds, name, enable_self_order}, as the app sent it on 2026-10-10 (a
+  capture of a new plan): the app picks the id itself, the next one up. Editing one sends the same command
+  with its id (a rename in the app). `del_plan` {id} deletes one (same capture). See write_plan() and
   delete_plan().
 * Dead ends are written like pathways (add; change = add the new, delete the old; delete) with `save_deadend` /
-  `del_deadend`, as the app sent them on 2026-10-11 (capture app-edit-1791752041). A dead end's own settings
+  `del_deadend`, as the app sent them (a capture of the app, 2026-10-11). A dead end's own settings
   (`read_deadend_params` / `save_deadend_params`) are carried over to its replacement when they were ever set (a dead
   end never configured reads back as id 0, the robot's defaults) and edited with write_deadend_params().
 * Sidewalks and fences cannot be written (commands not captured); those changes stay in the draft.
@@ -58,7 +58,7 @@ DEL_CMD = {**DELETE, "novisionzones": NOVIS_DELETE}
 NOVIS_SENT = ("range", "ref", "name", "id", "enable", "by_pass_level")     # the record the app saves
 NOVIS_NEW_M2 = 0.5        # a no-vision zone taking in more new ground than this (or 5 %) needs the explicit OK
 PLAN_SAVE = "save_plan"
-PLAN_DELETE = "del_plan"                 # {"id": N}, captured 2026-10-10 (app-edit-1791688547)
+PLAN_DELETE = "del_plan"                 # {"id": N}, captured from the app (2026-10-10)
 PLAN_KEYS = ("id", "areaIds", "name", "enable_self_order")                 # what the app sends
 PLAN_NAME_MAX = 40
 WRITE_COMMANDS = frozenset({*SAVE.values(), *DELETE.values(), "save_mower_pathway_params", "upload_cloud_map_backup",
@@ -81,7 +81,7 @@ OFFSET_MAX_M = 1.0       # the app's own limit for a pathway: -39.4 to 39.4 in (
 # The app moves offsets in 0.1 m (every value seen: -0.5, 0.5, 0.7, 0.1, 0.2): the sliders step 0.1 m, shown in inches,
 # and the panel rounds to 0.1 m before checking and sending.
 _OFF = {**_IN, "step": round(0.1 / INCH, 3), "adv_step": round(0.1 / INCH, 3), "fine": round(0.1 / INCH, 3)}
-# A pathway's mowing settings as read_mower_pathway_params reports them (2026-10-06, all 6 pathways), in display
+# A pathway's mowing settings as read_mower_pathway_params reports them (2026-10-06, every pathway), in display
 # order. Editable only where the meaning is clear from the robot's own data; the rest are shown as the robot reports
 # them until their units are matched to the Yarbo app (a capture of a change made in the app settles each one).
 PATHWAY_FIELDS = [
@@ -102,7 +102,7 @@ PATHWAY_FIELDS = [
      "help": "The robot's raw value, probably percent."},
     {"key": "turn_type", "label": "Turn type", "type": "number", "editable": False, "simple": False, "help": "Meaning not known yet."},
     # The area's Transit path offset controls (app, 2026-10-10: "the same settings as areas"), matched from the app on
-    # Pathway 9 (offset on/off, range -0.5..0.5 -> -0.5..0.7 m, step 0.1 -> 0.2 m). The app's sliders run -39.4 to
+    # one pathway (offset on/off, range -0.5..0.5 -> -0.5..0.7 m, step 0.1 -> 0.2 m). The app's sliders run -39.4 to
     # 39.4 in for the range and 3.9 to 19.7 in for the step (screenshot of the app's Pathway Settings, 2026-10-11).
     {"key": "offset_enable", "label": "Transit path offset", "control": "bool", "type": "bool", "editable": True,
      "help": "Spreads the robot's trips across parallel tracks to prevent ruts."},
@@ -119,7 +119,7 @@ PATHWAY_FIELDS = [
      "help": "How far each trip shifts (as for areas: 3.9-19.7 in)."},
 ]
 PATHWAY_EDITABLE = {f["key"]: f for f in PATHWAY_FIELDS if f["editable"]}
-# sensor_switch moves with obstacle sensing: 11 with it on, 10 with it off (Pathway 10, changed in the app). Only
+# sensor_switch moves with obstacle sensing: 11 with it on, 10 with it off (a pathway, changed in the app). Only
 # that observed pair is ever rewritten; any other combination leaves obstacle sensing read-only.
 OBSTACLE_PAIRS = {True: 11, False: 10}
 # Keys a settings read must carry (route_angle / route_dis are save-only) and the extra keys a read may carry.
@@ -334,7 +334,7 @@ def _new_ground_m2(new, old) -> float:
     return n * cell * cell
 
 
-def area_payload(record: dict, feature: dict, gps_ref) -> dict:
+def area_payload(record: dict, feature: dict, gps_ref, base: dict | None = None) -> dict:
     """save_clean_area for an in-place edit: the robot's live record (app keys only) with the draft's range and name.
     The range is put in the record's own frame (metres from its ref)."""
     out = {k: copy.deepcopy(record[k]) for k in AREA_KEYS if k in record}
@@ -344,7 +344,17 @@ def area_payload(record: dict, feature: dict, gps_ref) -> dict:
     pts = [p for p in feature.get("range") or [] if "x" in p and "y" in p]
     out["range"] = [{"x": round(p["x"], 4), "y": round(p["y"], 4), "phi": p.get("phi", 0.0)} for p in pts]
     out["name"] = feature.get("name") or record.get("name") or ""
+    # The draft's head labels only when the draft changed them (op "labels") from `base`, the map it was made from;
+    # a rename or reshape keeps the robot's own labels, never a draft's older copy of them.
+    heads = mapstudio.area_heads(feature.get("labels"))
+    if heads is not None and heads != mapstudio.area_heads((base or {}).get("labels")):
+        out["labels"] = heads
     return out
+
+
+def _heads_text(labels) -> str:
+    """An area's head labels in words, for a step's label ("snow blower/lawn mower", or "none")."""
+    return "/".join(mapstudio.AREA_HEADS.get(x, str(x)).lower() for x in (labels or [])) or "none"
 
 
 def _pathway_breaks(current: dict, draft: dict, area_id, gps_ref) -> list[str]:
@@ -423,8 +433,14 @@ def plan(current: dict, draft: dict, gps_ref) -> dict:
             old_pts, new_pts = mapstudio.local(old_f, gps_ref), mapstudio.local(new_f, gps_ref)
             reshaped = mapstudio.max_move(old_pts, new_pts, True) > 0.001 or len(old_pts) != len(new_pts)
             renamed = (old_f.get("name") or "") != (new_f.get("name") or "")
-            if not (reshaped or renamed):
-                blocked.append({**r, "why": "only an area's shape and name can be sent"})
+            new_heads = mapstudio.area_heads(new_f.get("labels")) if "labels" in new_f else None
+            if "labels" in new_f and new_f.get("labels") != old_f.get("labels") and new_heads is None:
+                blocked.append({**r, "why": "an area's head labels must be one or more of "
+                                + ", ".join(f"{k} {v.lower()}" for k, v in mapstudio.AREA_HEADS.items())})
+                continue
+            relabelled = new_heads is not None and new_heads != mapstudio.area_heads(old_f.get("labels"))
+            if not (reshaped or renamed or relabelled):
+                blocked.append({**r, "why": "only an area's shape, name and head labels can be sent"})
                 continue
             if not _same_ref(old_f.get("ref"), new_f.get("ref")):
                 blocked.append({**r, "why": "the draft's copy has a different reference point than the robot's; "
@@ -449,7 +465,10 @@ def plan(current: dict, draft: dict, gps_ref) -> dict:
                 continue
             a0, a1 = mapstudio.ring_area(old_pts), mapstudio.ring_area(new_pts)
             big = a0 > 0 and abs(a1 - a0) / a0 > BIG_CHANGE
-            what = f"{a0:.0f} → {a1:.0f} m², {len(old_pts)} → {len(new_pts)} points" if reshaped else "rename"
+            what = ", ".join(w for w in (
+                f"{a0:.0f} → {a1:.0f} m², {len(old_pts)} → {len(new_pts)} points" if reshaped else None,
+                "rename" if renamed else None,
+                f"for {_heads_text(old_f.get('labels'))} → {_heads_text(new_heads)}" if relabelled else None) if w)
             updates.append({"op": "update", "kind": r["kind"], "robot_id": r["id"], "draft_id": r["id"],
                             "cmd": AREA_SAVE, "payload": None, "big": big, "area_before": round(a0, 1),
                             "area_after": round(a1, 1),
@@ -494,6 +513,10 @@ def verify(before: dict, after: dict, draft: dict, steps: list, new_ids: dict, g
                 problems.append(f"{s['label']}: the robot's copy is {moved:.2f} m off")
             if (got.get("name") or "") != (want.get("name") or ""):
                 problems.append(f"{s['label']}: saved as “{got.get('name')}”")
+            want_heads = mapstudio.area_heads(want.get("labels")) if s["kind"] == "areas" else None
+            if want_heads is not None and mapstudio.area_heads(got.get("labels")) != want_heads:
+                # A map read back without labels can't confirm them: that is a mismatch too (fail closed, undone)
+                problems.append(f"{s['label']}: head labels saved as {got.get('labels')!r}")
             if s["kind"] == "novisionzones":
                 if bool(got.get("enable", True)) != bool(want.get("enable", True)):
                     problems.append(f"{s['label']}: saved {'on' if got.get('enable') else 'off'}")
@@ -741,7 +764,11 @@ class MapWriter:
                             mapstudio.local(rec, gps_ref), mapstudio.local(live, gps_ref), True) > VERIFY_M):
                         raise WriteRefused(f"the robot's record of area “{rec.get('name')}” differs from the map the "
                                            "draft was checked against; reload Map Studio and try again")
-                    s["payload"] = area_payload(rec, mapstudio.find(draft, "areas", s["draft_id"]), gps_ref)
+                    base, live_heads = mapstudio.area_heads(live.get("labels")), mapstudio.area_heads(rec.get("labels"))
+                    if base is not None and live_heads is not None and base != live_heads:
+                        raise WriteRefused(f"the area “{rec.get('name')}” is for other heads on the robot than when "
+                                           "the draft was made (changed in the app?); reload Map Studio and try again")
+                    s["payload"] = area_payload(rec, mapstudio.find(draft, "areas", s["draft_id"]), gps_ref, base=live)
                     s["original"] = {k: copy.deepcopy(rec[k]) for k in AREA_KEYS if k in rec}
             # The mowing settings of every pathway about to be deleted, to carry over or restore.
             old_params = {}
@@ -1132,8 +1159,21 @@ def _same_shapes(a: dict, b: dict, gps_ref) -> bool:
     return True
 
 
-def plan_payload(plans: list, area_ids, body: dict, pid: int | None = None) -> dict:
-    """save_plan for a new plan (pid None: the next id up, as the app does) or an existing one. Raises ValueError."""
+# A sidewalk's head, in a refusal: (what the line is, the plan it makes, the head)
+WALK_WORDS = {1: ("sidewalk", "snow", "snow blower"), 4: ("patrol line", "Smart Cover", "Smart Cover"),
+              99: ("path memory", "trimmer", "trimmer")}
+
+
+def plan_payload(plans: list, area_ids, body: dict, pid: int | None = None, sidewalk_ids=(),
+                 labels: dict | None = None, names: dict | None = None) -> dict:
+    """save_plan for a new plan (pid None: the next id up, as the app does) or an existing one. Raises ValueError.
+    `areaIds` may name sidewalks too (the app puts a sidewalk's id there, [static read] app 3.19.10). The panel's own
+    rule, per head: a plan's sidewalks are all for one head (their labels in `labels`, id -> list or None, from
+    control.area_labels: a sidewalk the snow blower's, a patrol line the Smart Cover's, a path memory the trimmer's),
+    and an area whose labels are known must be for that head too. An area with no labels, or none read, is not known
+    and is let through: the start check (control.head_check) decides then. `names` (id -> name) words the refusals."""
+    def called(xs):
+        return ", ".join(f"“{names[x]}”" if names and names.get(x) else f"area {x}" for x in xs)
     known = {p.get("id"): p for p in plans if isinstance(p.get("id"), int)}
     old = known.get(pid) if pid is not None else None
     if pid is not None and old is None:
@@ -1150,9 +1190,27 @@ def plan_payload(plans: list, area_ids, body: dict, pid: int | None = None) -> d
         raise ValueError("pick at least one area")
     if any(not isinstance(a, int) or isinstance(a, bool) for a in ids) or len(set(ids)) != len(ids):
         raise ValueError("areaIds must be distinct area ids")
-    missing = [a for a in ids if a not in set(area_ids)]
+    areas, walks = set(area_ids), set(sidewalk_ids)
+    missing = [a for a in ids if a not in areas and a not in walks]
     if missing:
         raise ValueError(f"no area {', '.join(map(str, missing))} on the robot")
+    both = [a for a in ids if a in areas and a in walks]
+    if both:              # the robot reuses ids across kinds: which one the plan would mean can't be told
+        raise ValueError(f"id {', '.join(map(str, both))} is both an area and a sidewalk on the robot's map, so the plan "
+                         "can't say which; change one of them in the app first")
+    heads = labels or {}
+    walk_heads = {h for a in ids if a in walks for h in (heads.get(a) or [])}    # a sidewalk's head (control)
+    if len(walk_heads) > 1:
+        raise ValueError("the plan's sidewalks are for different heads (a sidewalk and a patrol line); make a plan "
+                         "for each")
+    if walk_heads:        # a sidewalk's head is the plan's: a snow sidewalk makes a snow plan, a patrol line a Smart Cover one
+        want = next(iter(walk_heads))
+        other = [a for a in ids if a in areas and heads.get(a) and want not in heads[a]]
+        if other:
+            line, plan, head = WALK_WORDS.get(want, ("sidewalk", f"head {want}", f"head {want}"))
+            raise ValueError(f"a plan with a {line} is a {plan} plan: {called(other)} "
+                             f"{'are' if len(other) > 1 else 'is'} not for the {head}; take it out or make a plan of "
+                             "its own")
     order = body.get("enable_self_order", old.get("enable_self_order", True) if old else True)
     if not isinstance(order, bool):
         raise ValueError("enable_self_order is true or false")
@@ -1167,7 +1225,8 @@ def _plan_differs(got: dict | None, want: dict) -> bool:
         got.get("enable_self_order", True) != want.get("enable_self_order", True)
 
 
-async def write_plan(writer: "MapWriter", read_plans, area_ids, body: dict, pid: int | None = None, check=None) -> dict:
+async def write_plan(writer: "MapWriter", read_plans, area_ids, body: dict, pid: int | None = None, check=None,
+                     sidewalk_ids=(), labels: dict | None = None, names: dict | None = None) -> dict:
     """Create (pid None) or change a plan: read the plans fresh, save, read them back and compare. An edit the robot
     got wrong is put back as it was; a new plan cannot be taken back (no delete command), so that is only reported.
     Every outcome is logged as an event."""
@@ -1179,7 +1238,7 @@ async def write_plan(writer: "MapWriter", read_plans, area_ids, body: dict, pid:
             before = await read_plans()
         except Exception as exc:
             raise WriteRefused(f"could not read the plans first ({str(exc) or type(exc).__name__})")
-        payload = plan_payload(before, area_ids, body, pid)              # ValueError on bad input
+        payload = plan_payload(before, area_ids, body, pid, sidewalk_ids, labels, names)   # ValueError on bad input
         old = next((p for p in before if p.get("id") == payload["id"]), None)
         if old and not _plan_differs(old, payload) and old.get("areaIds") == payload["areaIds"]:
             return {"ok": True, "unchanged": True, "plan": old, "plans": before}
