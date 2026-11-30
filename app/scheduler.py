@@ -34,7 +34,7 @@ def robot_schedules(reply) -> list[dict] | None:
                     "plan_id": it.get("plan_id"), "days": [d for i, d in enumerate(DAY_BITS) if mask >> i & 1],
                     "start_utc": it.get("start_time"), "end_utc": it.get("end_time")})
     return out
-HEADS = {"mower": {3, 5}, "snow": {1}, "any": None}
+HEADS = {"mower": {3, 5, 10}, "snow": {1}, "any": None}      # mower: lawn mower, Mower Pro, Lawn Mini
 
 
 def new_window(**kw) -> dict:

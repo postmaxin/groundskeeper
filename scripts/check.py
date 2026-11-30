@@ -35,7 +35,7 @@ def steps(quick: bool) -> list[tuple[str, list[list[str]]]]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--quick", action="store_true", help="skip the full test suite")
     args = ap.parse_args()
     failed = []

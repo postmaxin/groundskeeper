@@ -27,10 +27,11 @@ Each one is checked, in order:
 1. It is one of those commands.
 2. Control is on.
 3. The robot is online (data under 2 minutes old) and the panel can reach it through the Yarbo cloud.
-4. For a start, also: the plan exists, no active error, enough battery, not already running, no firmware update in
-   progress, the yard is clear on the cameras, the phone app is not driving it, the lawn is dry, and someone is home.
+4. For a start, also: the plan exists and is for the attached head, no active error, enough battery, not already
+   running, no firmware update in progress, the yard is clear on the cameras, the phone app is not driving it, the
+   lawn is dry, and someone is home.
    A start part-way through the plan (**Start at** in the start confirmation) faces the same checks, plus one: the
-   start point is a whole number from 0 to 99, or the start is refused.
+   start point is a whole number from 0 to 99 (0 is the beginning), or the start is refused.
 5. For a start or a resume: no map, settings or Wi-Fi change is being written to the robot (a Wi-Fi join can take
    a minute). Pause, stop and return to dock never wait.
 
@@ -41,6 +42,16 @@ override it.
 With the snow blower attached the lawn is not checked at all, for anyone: the list shows **Lawn dry** as "not for
 the snow blower". That holds only while the robot has named the snow blower as its head within the last 2 minutes
 (see Guards during a run). Every other check applies to every head.
+**Plan is for the attached head** is hard. Each area carries labels saying which heads it is for, set in the Yarbo app
+or in [Map Studio](#help/studio); a plan with an area labelled only for other heads than the one on the robot is
+refused (a mow plan with the snow blower on, or a plan mixing lawn and snow areas with either head: split it in the
+app). So is any start while the head isn't known (none reported in the last 2 minutes) or while an area's labels
+can't be read. A start also checks the labels with the robot: if one was changed in the app since the panel last
+read the map, that start is refused and the map is read again, so the next start judges the new labels.
+Where the map itself can't say (a head with no label of its own such as the Plower, or no area of the plan
+labelled) the check is listed as not known and doesn't block. A sidewalk in a plan counts as the snow blower's (a
+Smart Cover patrol line as the Smart Cover's, a path memory as the trimmer's), and a plan with sidewalks needs their
+head attached.
 Every attempt, sent or refused, is in [Events](#events) with the checks it passed or failed.
 
 ## Guards during a run
@@ -58,7 +69,7 @@ that guard leaves it alone until the detection ends; it applies again the next t
 **After dark:** a plan that stopped to charge heads back out by itself as soon as the battery is full, even at
 night. When that happens between sunset and sunrise at your yard (worked out from the robot's map), the panel sends
 it home again (Return to dock, the default) or just notifies you. Not when you sent it out yourself, and not when
-it left before sunset. On a real mow, Return to dock ended the plan; the next schedule window then starts it again
+it left before sunset. On the robot, Return to dock ends the plan; the next schedule window then starts it again
 in the morning, once the run rules pass. If a plan stays open instead, every try to go out before sunrise is sent
 home too.
 Resuming after a guard is off unless you switch it on, because resuming spins the blades.

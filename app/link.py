@@ -11,7 +11,7 @@ commands (control.CATALOGUE) and only Controller calls it; `write_command()` tak
 the robot echoing it back (which can be handled before the send call returns) is never taken for someone else's
 command; a send that fails takes its mark back.
 
-An optional BLE route (app/ble.py, ADR 0015) sits behind the same doorway, off by default: it needs the `ble_enabled`
+An optional BLE route (app/ble.py, ADR 0017) sits behind the same doorway, off by default: it needs the `ble_enabled`
 setting and a transport, and is used only for a run command or a read the cloud can't carry now (the cloud, when it
 carries commands, always wins). The cmd_vel and allowlist checks run before any route is chosen. Map writes never go
 by BLE (ADR 0004: not captured), nor the cloud-video commands (ble.NEVER_ON_BLE). One send takes one route and is

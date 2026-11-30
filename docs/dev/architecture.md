@@ -15,7 +15,8 @@ How the panel is put together now: modules, features, configuration and API. Eac
 - Counts commands other clients publish; an event is logged the first time a new one appears.
 - Tracks firmware versions and logs changes.
 - UI: the yard on aerial imagery (see Map imagery; fetched and cached by the server) with zones, labels, the robot,
-  and tracks coloured by RTK quality; Status, Runs, Data (browse every field) and Events tabs; live updates over SSE.
+  and tracks coloured by RTK quality; Live, Runs, Map Studio, Schedule, Robot (Health, Maintenance, Events), Settings
+  (with Raw data, every field) and Help; live updates over SSE.
 
 ## Look and navigation
 
@@ -38,11 +39,11 @@ scale and a hover readout.
 
 ## Set up
 
-Settings → Set up (`secSetup` in `web/settings.js`) walks a fresh install through robot, cloud, AI assistant,
-imagery, cameras, Home Assistant, weather, safety and notifications. Each step reuses its section's own controls;
-`GET /api/setup/status` (also MCP `setup_status`) says which are done from state the panel already keeps, so the
-wizard stores nothing. It opens itself once per browser session while the panel is not signed in to the Yarbo
-cloud or has no map (never on the demo). Help page: `docs/user/setup.md`.
+Settings → Set up (`secSetup` in `web/settings.js`) walks a fresh install through the robot (the Yarbo cloud
+sign-in), imagery, cameras, Home Assistant, weather, safety, notifications and an AI assistant. Each step reuses its
+section's own controls; `GET /api/setup/status` (also MCP `setup_status`) says which are done from state the panel
+already keeps, so the wizard stores nothing. It opens itself once per browser session while the panel is not signed
+in to the Yarbo cloud or has no map (never on the demo). Help page: `docs/user/setup.md`.
 
 ## Why it cannot run
 
@@ -87,9 +88,9 @@ cm scale. User page: `docs/user/mcp.md`; the token and connect snippets live in 
   compute only); the mowing track is compared with it — near the plan AND heading along it counts as on plan; the stretches off it
   are drawn pink and listed (across the stripes, or away from the plan). Older runs use today's outlines and settings.
 - **3D map** (`app/elevation.py`, map tool "3D"): MapLibre terrain from one ground made of the robot's own RTK
-  heights (telemetry `hgt` from 2026-10-08, the one-a-minute raw snapshots before) over the lawns and the USGS 3DEP
-  1 m lidar (flown March 2015, fetched once for the map plus 15 m, kept in `DATA_DIR/elevation/`) around them, shifted
-  to agree — the lidar is ~0.35 m off the robot (median; the yard was likely regraded). Served as Terrarium tiles
+  heights (telemetry `hgt`, or the one-a-minute raw snapshots for older runs) over the lawns and the USGS 3DEP
+  1 m lidar (fetched once for the map plus 15 m, kept in `DATA_DIR/elevation/`) around them, shifted
+  to agree (the lidar can be off the robot by a fraction of a metre, e.g. after regrading). Served as Terrarium tiles
   (`/api/elevation/ground/{z}/{x}/{y}.png`); the photo, zones, track and replay lie on it. (It replaced the flat
   Terrain layer, 2026-10-10.)
 - **Problem areas** (`app/problems.py`, map tool "Problem areas"): where the robot really has trouble, per 2 m cell
@@ -208,15 +209,16 @@ are tooltips: hover a button or an ⓘ.
 - **Checks** (§7.4): too few or too many points, self-crossing outlines, tiny shapes, duplicate ids, repeated
   points, zones outside every area, paths joining unknown areas. Problems the robot's map already has (it has a few
   tiny kinks in "All Yard") are shown as "already on the robot" and never block; only what a draft introduces does.
-- **Sending a draft to the robot** (`app/mapwrite.py`) uses only the commands captured from the Yarbo app on
-  2026-10-01 (capture C2), with the app's own payload shapes: `save_nogozone` / `del_nogozone`, `save_pathway` /
-  `del_pathway`, `save_mower_pathway_params`, `upload_cloud_map_backup`. The robot assigns ids and returns the saved
-  feature. **No-go zones and pathways** can be added, deleted and changed (a change is sent as add-the-new,
-  delete-the-old; a replaced pathway keeps its mowing settings via `read_mower_pathway_params`). **Areas** and
-  **no-vision zones** are changed in place, same id (`save_clean_area`, 2026-10-07; `save_novisionzone` with the
-  whole zone record, 2026-10-10: on/off, shape, name). Adding or deleting either is not offered (not captured for
-  no-vision zones; areas are recorded by driving), so the draft lists such changes as not sendable with a Revert
-  button.
+- **Sending a draft to the robot** (`app/mapwrite.py`) uses only commands captured from the Yarbo app or read
+  statically from it and replayed ([ADR 0014](decisions/0014-commands-from-captures-or-static-reads.md); the formats
+  are in [map-writes.md](map-writes.md)), with the app's own payload shapes: `save_nogozone` / `del_nogozone`,
+  `save_pathway` / `del_pathway`, `save_mower_pathway_params`, `upload_cloud_map_backup`. The robot assigns ids and
+  returns the saved feature. **No-go zones and pathways** can be added, deleted and changed (a change is sent as
+  add-the-new, delete-the-old; a replaced pathway keeps its mowing settings via `read_mower_pathway_params`).
+  **Areas** (shape, name and head labels) and **no-vision zones** are changed in place, same id (`save_clean_area`,
+  2026-10-07; `save_novisionzone` with the whole zone record, 2026-10-10: on/off, shape, name). Adding or deleting
+  either is not offered (not captured for no-vision zones; areas are recorded by driving), so the draft lists such
+  changes as not sendable with a Revert button.
   Safeguards: a separate **map writing switch, off by default** (typing ENABLE switches it on); Yarbo cloud
   connected; robot online, **docked and idle**; draft valid and based on the robot's current map (re-read just
   before sending); a confirmation listing every command. Adds go first and deletes last. Afterwards the map is
@@ -250,10 +252,10 @@ are tooltips: hover a button or an ⓘ.
 own resolution (at most 4096 px a side), and keeps it.
 - **The catalog is data**, not code: **one JSON file per source** under `catalog/sources/<country>/`, shared
   coverage outlines in `catalog/coverage/`, and the zoomed-out world layer in `catalog/context/world.json`.
-  **Adding a source: [catalog/README.md](catalog/README.md)**; what is bundled: [catalog/SOURCES.md](catalog/SOURCES.md)
-  (generated). Each entry has a **coverage outline**, a structured licence (SPDX id, commercial yes/no/unknown,
-  credit), `auth` for keyed services, and the **public landmark** it was checked at. Bundled (each rendered at its
-  landmark on 2026-10-03):
+  **Adding a source: [catalog/README.md](../../catalog/README.md)**; what is bundled:
+  [catalog/SOURCES.md](../../catalog/SOURCES.md) (generated). Each entry has a **coverage outline**, a structured
+  licence (SPDX id, commercial yes/no/unknown, credit), `auth` for keyed services, and the **public landmark** it was
+  checked at. Bundled (each rendered at its landmark on 2026-10-03):
   - United States: USGS NAIP (lower 48, 60 cm), plus state and county services in every state (Maryland's MD iMAP,
     7.6 and 15 cm, for one).
   - Netherlands: PDOK (8 cm). Switzerland: swisstopo SWISSIMAGE (10 cm). France: IGN BD ORTHO (20 cm).
@@ -334,14 +336,21 @@ own resolution (at most 4096 px a side), and keeps it.
      **`cmd_vel` (manual drive) is blocked for good.**
   2. **Master switch** `control_enabled`, **off by default**. Switching it on in Settings → Safety needs typing ENABLE and is
      logged as an event.
-  3. **Interlocks.** Every command needs the robot online (snapshot under 2 min old) and the cloud connected.
-     `start_plan` also needs: the plan exists, a valid start point when one is asked for (a whole number from 0 to
-     99), no active error, battery at or above the minimum, not already
-     running, the yard clear on Frigate, the phone app not driving it, a dry lawn, and someone home. Hard checks can
-     never be overridden. Unknown Frigate or phone-app state does not block; unknown presence blocks only the
-     scheduler. A wet lawn is a soft check a person can override, and a hard one for the scheduler.
+  3. **Interlocks.** Every command needs the robot online (snapshot under 2 min old) and the route to the robot (the
+     cloud) connected. `start_plan` and `resume` also need no map, settings or Wi-Fi write in progress. `start_plan`
+     also needs: the plan exists, the plan is for the attached head (`head_check`: an unknown head or unreadable area
+     labels refuse; a head with no label of its own, or a plan with no labelled area, is "not known" and does not
+     block), a valid start point when one is asked for (a whole number from 0 to 99, 0 = the beginning), no active
+     error, battery at or above the minimum, not already running, no firmware update in progress, the yard clear on
+     Frigate, the phone app not driving it, a dry lawn, and someone home. Hard checks can never be overridden.
+     For a person's start, an unknown yard, phone-app or presence state does not block; for the scheduler an unknown
+     phone-app state blocks, and so does unknown presence when presence is required; for an assistant or an API
+     token every check that cannot tell counts as failed. A wet lawn and a
+     firmware update (a progress report between 0 and 100 % in the last 10 min) are soft checks a person can
+     override; the scheduler, an assistant and an API token cannot.
   4. **Audit:** every attempt, sent or refused, goes to the control log with its checks, reply and latency.
-- Everything else either reads or changes this panel's own settings.
+- Map, plan, settings, Wi-Fi and backup writes go through their own writers (Map Studio, and Writes to the robot
+  under API). Everything else either reads or changes this panel's own settings.
 
 ## Repo layout
 
@@ -392,7 +401,7 @@ Compose stack reads; the stack file itself holds nothing site-specific.
 Reads: `/health` · `/api/status` · `/api/ha/summary` (for an HA integration; `api` versions it) · `/api/ha/stream` (SSE for its map card) · `/api/stream` (SSE) · `/api/map` · `/api/map/raw` · `/api/plans` · `/api/cfd` ·
 `/api/snapshot` · `/api/replies` · `/api/commands` · `/api/runs` · `/api/runs/{id}` · `/api/track/points?since=&hours=` ·
 `/api/series?metric=&hours=` · `/api/events` · `/api/stats` · `/api/imagery` · `/api/runs/{id}/points` ·
-`/api/runs/{id}/coverage` · `/api/runs/{id}/plan-feedback?raw=` · `/api/problems?days=&run_id=` · `/api/signal?metric=&network=` · `POST /api/studio/backups/save` · `POST /api/studio/backups/{id}/delete` · `POST /api/studio/backups/{id}/rename` · `GET /api/studio/backups/{id}/preview` · `POST /api/studio/backups/{id}/restore` · `/api/conditions` · `/api/weather/series` · `/api/health` ·
+`/api/runs/{id}/coverage` · `/api/runs/{id}/plan-feedback?raw=` · `/api/problems?days=&run_id=` · `/api/signal?metric=&network=` · `GET /api/studio/backups/{id}/preview` · `/api/conditions` · `/api/weather/series` · `/api/health` ·
 `/api/settings` (includes `integrations`: each value in effect and where it came from) · `/api/control/catalogue` · `/api/control/log` · `/api/schedule` · `/api/maintenance` ·
 `/api/frigate/cameras` · `/api/frigate/snapshot/{camera}.jpg?height=` · `/api/followcam` · `/api/docs` (OpenAPI)
 
@@ -411,14 +420,28 @@ yard_cameras, camera_polygons, presence_entity, ha_notify_service, webhook_url) 
 
 Map Studio: `GET /api/studio` · `/api/studio/geojson?ref=` · `/api/studio/diff?a=&b=` ·
 `/api/studio/export?ref=&fmt=geojson|kml|json` · `POST /api/studio/backups/refresh` · `POST /api/studio/backups/{id}/fetch`
-(reads) · `GET|POST|DELETE /api/studio/draft` · `POST /api/studio/draft/edit {op: add|shape|rename|enable|delete}` ·
-`POST /api/studio/draft/undo` · `POST /api/studio/reload` (a fresh `get_map`) · `GET /api/studio/captures[/{id}]` ·
-`GET|PUT|DELETE /api/studio/overlay`. `ref` is `current`, `draft`, `version:{id}` or `backup:{id}`. Edits also take
-`op: revert` and a `base` stamp (stale windows get 409).
+(reads) · `GET|POST|DELETE /api/studio/draft` ·
+`POST /api/studio/draft/edit {op: add|shape|simplify|tidy|tidy_many|rename|labels|enable|delete}` ·
+`POST /api/studio/tidy/preview` · `POST /api/studio/tidy/review` (previews only) · `POST /api/studio/draft/undo` ·
+`POST /api/studio/reload` (a fresh `get_map`) · `GET /api/studio/captures[/{id}]` ·
+`GET|PUT|DELETE /api/studio/overlay` · `GET|POST /api/studio/app-edit` (record an app edit; reads only). `ref` is
+`current`, `draft`, `version:{id}` or `backup:{id}`. Edits also take `op: revert` and a `base` stamp (stale windows
+get 409).
+
+Other groups: sign-in, people and API tokens `/api/auth/*` · the robot's network `GET /api/network` ·
+`GET|POST /api/runs/{id}/planned` (planned vs driven; the robot only computes) · `POST /api/runs/{id}/join-previous`
+(local) · `POST /api/plans/{id}/preview` and `POST /api/areas/{id}/preview` (route previews, compute only) ·
+`POST|DELETE /api/mcp/token` · `/api/help[/{page}]` · `POST /api/video/token` (camera join details, people only).
 
 Interlocks without sending: `POST /api/control/preview {cmd, args}`
 
+Writes to the robot (each behind its own checks): `POST|PUT|DELETE /api/plans[/{id}]` (`save_plan`, `del_plan`) ·
+`PUT /api/areas/{id}/settings`, `/api/pathways/{id}/settings`, `/api/deadends/{id}/settings` ·
+`POST /api/network/wifi/join`, `/wifi/forget` (`POST /api/network/scan` is a read) ·
+`POST /api/studio/backups/save`, `/{id}/delete`, `/{id}/rename`, `/{id}/restore`
+
 Can command the robot: `POST /api/control/send {cmd, args, confirm: true, override}` (override: a JSON boolean, else 400) ·
-`POST /api/schedule/pending/confirm` (`/dismiss` only clears it) · `POST /api/studio/draft/apply {confirm: true, base}`
-(map writes, see Map Studio)
+`POST /api/schedule/pending/confirm` (`/dismiss` only clears it) · `POST /api/video/keepalive` (`set_working_state`
+through `Controller.send`, people only) · `POST /api/studio/draft/apply {confirm: true, base}` (map writes, see Map
+Studio)
 

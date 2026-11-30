@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-12
-- **Links:** 0007, 0002, 0004, #150
+- **Links:** 0007, 0002, 0004 (superseded by 0014), #150
 
 ## Context
 0007 made the panel cloud only after firmware closed the robot's local MQTT broker. The robot still has a

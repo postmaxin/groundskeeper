@@ -10,7 +10,7 @@ It is open when you go to Settings and closes once you choose a section.
 | Section | What it holds |
 |---|---|
 | [Set up](#settings/setup) | The first-run guide: every step below in order, with what each is for ([more](#help/setup)) |
-| [Robot](#settings/robot) | The Yarbo cloud sign-in and the robot's serial; the Wi-Fi survey |
+| [Robot](#settings/robot) | The Yarbo cloud sign-in and the robot's serial; the Wi-Fi survey; robot video (the robot's cameras on Live) |
 | [Safety](#settings/safety) | The control and map writing switches ([more](#help/safety)) |
 | [Run rules](#settings/rules) | What must be true to start, and what each guard does during a run |
 | [Lawn conditions](#settings/lawn) | Weather from the Tempest and/or Home Assistant, soil moisture, units, the dry / damp / wet rules and the last 24 h |
@@ -19,7 +19,7 @@ It is open when you go to Settings and closes once you choose a section.
 | [Home Assistant](#settings/ha) | Address and token, presence, the entities the panel publishes |
 | [Notifications](#settings/alerts) | The HA notify service and/or a webhook |
 | [AI assistant](#settings/assistant) | Optional: a token and connect snippets so an assistant can read the panel and help by conversation ([more](#help/mcp)) |
-| [Access](#settings/access) | The admin password, signing out, and API tokens for programs such as Home Assistant |
+| [Access](#settings/access) | The admin password, signing out, who is signed in (and ending one person's sessions), and API tokens for programs such as Home Assistant |
 | [This panel](#settings/panel) | Polling, retention, version, data directory, API, theme |
 | [Raw data](#settings/data) | Every field the robot and the panel report |
 
@@ -77,7 +77,7 @@ someone else on your network cannot claim the panel before you do. Sessions last
 - `/health` stays open for Docker and uptime checks. It reports the version, whether the robot is reachable and
   whether it is busy mowing.
 - **Version** ([This panel](#settings/panel) → Running): a pre-release image says which it is, for example
-  `0.20.4 · nightly · 1a756d0` (the version, the channel, the commit). A release shows only the version and commit.
+  `0.20.5 · nightly · 1a756d0` (the version, the channel, the commit). A release shows only the version and commit.
 - **Proxy that signs people in itself?** `PANEL_AUTH=off` turns the panel's own sign-in off. Never
   do this when anyone else on the network can reach the panel: it would let them start the robot.
   Access then shows only the **Metrics** switch: there are no API tokens, and `GET /api/metrics`, like the rest of
@@ -186,6 +186,6 @@ channel name, which carries the robot's serial number.
 ### Bluetooth (not usable yet)
 
 The `ble_enabled` setting is **off** on a new install and nothing in this version can turn it into a connection: the
-panel has no Bluetooth driver yet (it is built in pieces, see ADR 0015). Only a signed-in person can set it, not an
+panel has no Bluetooth driver yet (it is built in pieces, see ADR 0017). Only a signed-in person can set it, not an
 API token. When a driver exists it will carry only run commands and reads, never a map write, and the cloud will
 still be used whenever it is connected.

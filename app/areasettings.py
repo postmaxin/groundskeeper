@@ -1,6 +1,6 @@
 """An area's mowing settings: read_mower_area_params {id} / save_mower_area_params (2026-10-08).
 
-Captured from the Yarbo app (docs/dev/map-writes.md, capture 2026-10-07 09:34): the save carries the
+Captured from the Yarbo app (docs/dev/map-writes.md, capture 2026-10-07): the save carries the
 full record as a read returns it, minus clean_times_dis, current_blade_height and move2area_offset_count, with
 mapping_module_type: null; the app then saves the area itself, unchanged (save_clean_area), and uploads the cloud copy.
 An area whose settings were never saved reads back with id 0: the robot's defaults.
@@ -40,7 +40,7 @@ _IN = {"unit": "in", "per": INCH, "step": 1, "adv_step": 0.1, "digits": 1}     #
 # robot's default and 0.7 m/s is what the app wrote for All Yard; the levels between are the even steps.
 SPEED_LEVELS = [[0.3, "Slowest"], [0.4, "Slow"], [0.5, "Medium"], [0.6, "Fast"], [0.7, "Fastest"]]
 
-# The settings in the app's own sections, order and words (screenshots of the app's All Yard, 2026-10-08 14:18, read
+# The settings in the app's own sections, order and words (screenshots of the app's All Yard, 2026-10-08, read
 # against the robot's record of All Yard at the same time; nothing was saved in between). "control" says how the app
 # shows it; an option whose robot value is not matched yet is listed with value None and cannot be chosen; a "pending"
 # row names an app setting whose robot field is not identified yet. Section "Not in the app": the robot's other values.

@@ -162,3 +162,13 @@ def test_the_confirmation_names_the_plan_it_sends_when_start_is_clicked_before_t
     assert r["sameDraw"] == ["start_plan", "Start Mow All", {"plan_id": 1}]
     assert r["afterPick"] == ["start_plan", "Start Mow Side", {"plan_id": 2}]     # not "Start Mow All" with plan 2
     assert r["planGone"] == ["start_plan", "Start plan", {"plan_id": 2}]          # unnamed; the server refuses it
+    # Only plans that can run with the attached head are offered; one the panel can't judge stays.
+    assert r["snowOptions"] == ["Drive · snow blower", "Old"]
+    assert r["mowerProOptions"] == ["Mow All · lawn mower", "Old"]
+    assert r["unknownHeadOptions"] == ["Mow All · lawn mower", "Drive · snow blower", "Old"]
+    n = r["noneForHead"]
+    assert not n["picker"] and not n["start"] and "No plan on the robot is for the snow blower" in n["text"]
+    assert "its 2 plans are for other heads" in n["text"]
+    # A plan mixing heads runs with neither (ADR 0015); one with no labelled area stays for both.
+    assert r["mixedSnow"] == ["Unlabelled"]
+    assert r["mixedMower"] == ["Mow All · lawn mower", "Unlabelled"]

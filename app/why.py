@@ -23,6 +23,9 @@ CHECKS = {
                            "#settings/robot"),
     "Plan exists": ("plan_missing", "That plan is not on the robot",
                     "Pick another plan, or make it again in the Yarbo app", "#help/not-yet"),
+    "Plan is for the attached head": ("plan_head", "That plan is for another head",
+                                      "Pick a plan for the head that is on the robot (its areas' labels in the Yarbo "
+                                      "app say which head each is for), or swap the head", "#live"),
     "Start point": ("start_point", "That start point is not valid",
                     "Pick a whole number from 0 to 99 percent of the plan", "#help/live"),
     "No active error": ("robot_error", "The robot has an active error",

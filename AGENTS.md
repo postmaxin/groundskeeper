@@ -13,8 +13,10 @@ Folders have their own short `AGENTS.md` with local rules: `app/AGENTS.md`, `web
 A change is ready for review when all of these are true:
 
 1. `python scripts/check.py` prints **all checks passed**. It runs the tests, the guard tests, the imagery catalog
-   checks, the privacy check and the front-end syntax check, the same as CI, and checks this branch's own changes
-   for an added test skip or an edit to `tests/test_guards.py` (`scripts/check_diff.py`).
+   checks, the privacy check and the front-end syntax check, as CI's test job does, and checks this branch's own
+   changes for an added test skip or an edit to `tests/test_guards.py` (`scripts/check_diff.py`). CI's checkout is
+   shallow, so that last check runs only on your machine: run it before you push. CI also scans for secrets and
+   builds the image.
 2. New behaviour has a test, written with synthetic data.
 3. `CHANGELOG.md` has a line under **Unreleased** for anything a user would notice, and the matching `docs/user/`
    page says how it works now. A feature that `docs/user/not-yet.md` lists loses its line there.
@@ -118,7 +120,10 @@ payload and its source (the capture, or the static read with the app version) in
 `control.CATALOGUE` and through `control.check`, with any new interlock failing closed. Remove the line from
 `docs/user/not-yet.md`. Expect a maintainer to test it on a real robot before merging: a write is replayed against a
 harmless test object first, and for a write known only from a static read that replay is the first proof the robot
-accepts it.
+accepts it. The maintainer records it in `docs/dev/map-writes.md` under the command as a **Replayed on a robot**
+line: the kind of test object and the head, what was sent and put back, and what the read-back showed (never a name,
+id, position, date or reading). A new write stays off for real objects until that line exists; the writes captured
+from the app before ADR 0014 count as proved by their use since.
 
 **Add an API route.** Add it to `app/main.py`. Paths under `/api/` are locked behind sign-in automatically; never add
 to `OPEN_PATHS`. A route that changes the password or tokens needs a person's session (`_person`). A new route that
@@ -146,19 +151,30 @@ labels with tooltips, works at phone width. Regenerate the screenshots.
 - **No new robot command without a capture from the official app or SDK, or a static read of the official app's
   code (ADR 0014).** Never guess a command or a payload. Formats and where they came from go in
   `docs/dev/protocol.md` or `docs/dev/map-writes.md` first; static-read lines are marked **[static read]** with the
-  app version, and the repo takes facts only, never the app's code, keys or assets.
-- `cmd_vel` (manual driving) stays blocked everywhere. A new read goes in `READ_ONLY_COMMANDS`
+  app version, and the repo takes facts only, never the app's code, keys or assets. A static-read line says what the
+  app sends, not what the robot does; anything worked out rather than read is marked **inferred**; a later app
+  version needs a fresh read before its facts are relied on, and where a capture disagrees, the capture wins and both
+  are noted.
+- `cmd_vel` (manual driving) stays blocked everywhere (ADR 0002), and motor commands seen from the app
+  (`cmd_roller`, `push_rod_target`, `chute_streeing_engine_cmd`) are never sent. The robot's own schedules are read,
+  never written (ADR 0003). A new read goes in `READ_ONLY_COMMANDS`
   (`app/commands.py`), and a request that only computes goes in `COMPUTE_ONLY` too.
 - Only `app.control.Controller.send()` (run commands) and `app.mapwrite.MapWriter` (map and settings writes) send
   commands, and only through `app.link.RobotLink` (`command()` for run commands, `write_command()` for captured
   writes), which alone reaches `CloudTransport.publish`; reads go through its `read()`, read requests only. Every
   send is marked as the panel's own, so its echo is never taken for a person's. A command goes once; nothing repeats
   it. Interlocks live in `control.check`, are enforced on the server (never only in the UI), and new ones
-  fail closed: an unknown state blocks.
-- Never loosen a default. A new install has control, map writing, guard auto-resume, assistant commands and the
-  MCP server all off.
+  fail closed: an unknown state blocks. Every run command and write the panel sends is logged
+  (`store.log_control`).
+- Only the snow blower relaxes a run rule, and only the rules ADR 0009 lists, fixed in code, never by a setting; for
+  those rules any other head, no head, or an unknown or stale head report gets the full mower rules. A new rule
+  that depends on the head is tested with the snow blower and with a head it doesn't relax.
+- Never loosen a default. A new install has control, map writing, guard auto-resume, assistant commands, the MCP
+  server, robot video and the metrics endpoint all off.
 - Every map or settings write is read back, compared, and put back on a mismatch (`app/mapwrite.py`,
-  `app/areasettings.py`). Writes to the robot are serialised.
+  `app/areasettings.py`). Writes to the robot are serialised and need the map-writing switch on. Plan and settings
+  writes need no plan running; a map change from Map Studio, a backup restore and a Wi-Fi join or forget also need
+  the robot docked; only backup bookkeeping (`mapwrite.BOOKKEEPING`) may go during a plan.
 - Robot replies are matched by topic name only. Anything per-id must be serialised and must check the reply's
   `id`. Never trust `StateMSG.stuck` alone (`app/recorder.py` has the panel's own stall detection).
 - Demo mode (`DEMO=1`) must never reach a real robot, the cloud, Home Assistant, Frigate or Tempest.
@@ -176,6 +192,9 @@ labels with tooltips, works at phone width. Regenerate the screenshots.
   Fixtures and screenshots are synthetic; screenshots come from the demo.
 - Never probe or fetch an imagery source whose coverage doesn't contain the yard. That would send the yard's
   location to it. Imagery URLs carry coordinates, so keep them out of logs.
+- Never cite a specific run in code, comments, tests, docs, commits or PRs: no run's date, time of day, run number or
+  readings (not a run named by its number, nor the day and minute it paused). Describe the behaviour and use made-up
+  numbers; the evidence stays with the maintainer. `scripts/check_public.py` refuses a run cited by its number.
 - Examples use `192.0.2.x` addresses, `user@example.com` and the serial `YB0000DEMO0001`.
 
 ### Code and UI

@@ -62,7 +62,8 @@ session. It is git-ignored; keep it that way.
 
 ## Checks
 
-Run this before you open a PR. CI runs the same command:
+Run this before you open a PR. CI runs the same command, plus a secrets scan and an image build; its checkout is
+shallow, so the check of the branch's own changes runs only on your machine:
 
 ```bash
 .venv/bin/python scripts/check.py            # tests, guard tests, catalog, privacy, JS syntax, the branch's changes
@@ -76,8 +77,8 @@ message names the rule. Don't change the guard test to get past it; if you think
 Put your own private values in `.private-denylist`, one per line: your robot's serial, your street, your home
 network. The file is git-ignored, and `check_public.py` will then refuse them too.
 
-If you changed something visible, regenerate the screenshots from the demo. This needs `pip install playwright`
-and Microsoft Edge or Chrome:
+If you changed something visible, regenerate the screenshots from the demo. This needs `pip install playwright pillow`
+and Microsoft Edge (Playwright's `msedge` channel):
 
 ```bash
 .venv/bin/python scripts/screenshots.py
@@ -130,9 +131,16 @@ code, keys, secrets or assets. A static read says what the app sends, not what t
 this way is still replayed against a harmless test object on a real robot before it is used, and a capture that
 disagrees with it wins.
 
+## Labels
+
+`capture needed` waits for someone to record the app (or for a static read); `help wanted` and `good first issue`
+are open to anyone; `safety` touches an interlock, a guard or what may be sent; `research` is a question about the
+robot, not code yet; `Snow Blower Module` and `Mower Module` say which head an issue is about.
+
 ## Recording an app edit
 
-The panel learns new robot commands only from the official app, never by guessing. To record one:
+The panel learns new robot commands only from the official app, by a capture or a static read, never by guessing.
+To record one:
 
 1. Run the panel against your robot, signed in to the Yarbo cloud (Settings → Robot).
 2. Open Map Studio → More → **Record an app edit** and start a recording.
@@ -149,12 +157,16 @@ A release normally bumps the last number (0.19.0 → 0.19.1), whatever it holds:
 middle number goes up only when a maintainer decides a release is a big step (a new way of reaching the robot, say,
 or a change people must act on).
 
-1. Bump `__version__` in `app/version.py` and `appVersion` in `deploy/helm/groundskeeper/Chart.yaml`.
+1. On a branch, bump `__version__` in `app/version.py` and `appVersion` in `deploy/helm/groundskeeper/Chart.yaml`
+   (`tests/test_helm_chart.py` fails if they differ), and the next-version example in `docs/user/settings.md`.
 2. In `CHANGELOG.md`, rename `## Unreleased` to `## X.Y.Z — YYYY-MM-DD` and start a new empty `## Unreleased`
    above it.
-3. Commit, then tag and push the tag:
+3. Open a PR titled "Release X.Y.Z" and merge it once CI passes. Then tag that PR's merge commit (not whatever
+   `main` points to by then) and push the tag:
    ```bash
-   git tag vX.Y.Z && git push origin vX.Y.Z
+   git fetch origin
+   git tag vX.Y.Z "$(gh pr view <number> --json mergeCommit -q .mergeCommit.oid)"
+   git push origin vX.Y.Z
    ```
 4. The release workflow checks that the tag, `app/version.py` and the changelog agree. It then publishes
    `ghcr.io/groundskeeper-robot/groundskeeper:X.Y.Z`, `:X.Y` and `:latest` for amd64 and arm64, and creates a GitHub

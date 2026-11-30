@@ -25,7 +25,8 @@ Detail that belongs to one module lives in that module's docstring; these pages 
 - [`protocol.md`](protocol.md): the robot's MQTT protocol through the Yarbo cloud (and what the local broker showed
   before firmware V3.14.4x closed it), access rules and read commands.
 - [`map-writes.md`](map-writes.md): the map, area, plan, schedule and backup write commands, as captured from the
-  official app.
+  official app or read statically from it (marked **[static read]**;
+  [ADR 0014](decisions/0014-commands-from-captures-or-static-reads.md)).
 - [`robot-states.md`](robot-states.md): the robot's state, pause and error codes, and the thresholds behind the
   Problem areas layer and the stuck alert.
 - [`ui-design.md`](ui-design.md): navigation, colour tokens and chart rules.

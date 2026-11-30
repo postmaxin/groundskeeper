@@ -7,7 +7,7 @@ import pytest
 from app import mapwrite as mw
 from app.store import Store
 
-# What read_mower_pathway_params returned for Pathway 5 (52) and Pathway 10 (758) on 2026-10-06.
+# What read_mower_pathway_params returns for two pathways (the shape of a capture, values made up).
 P52 = {"blade_height": 0, "blade_speed": 80, "current_offset": -1.0, "en_blade": False, "en_trimmer": False, "id": 52,
        "land_push_pod_place": 50, "offset_enable": False, "offset_range": [-0.5, 0.5], "offset_step": 0.1,
        "pathway_obs_perception_sw": True, "plan_speed": 0.5, "sensor_switch": 11, "turn_type": 0}
@@ -69,7 +69,7 @@ def test_payload_keeps_everything_and_only_changes_what_was_asked():
 
 def test_obstacle_sensing_keeps_the_sensor_switch_bit_in_step():
     off = mw.pathway_params_payload(P52, {"pathway_obs_perception_sw": False}, 52)
-    assert off["sensor_switch"] == 10                       # Pathway 10 in the app: off -> 10
+    assert off["sensor_switch"] == 10                       # obstacle sensing off in the app -> 10
     on = mw.pathway_params_payload({**P52, "pathway_obs_perception_sw": False, "sensor_switch": 10},
                                    {"pathway_obs_perception_sw": True}, 52)
     assert on["sensor_switch"] == 11

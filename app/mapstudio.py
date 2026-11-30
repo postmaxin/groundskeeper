@@ -28,6 +28,20 @@ AVOIDANCE_OPTIONS = [[1, "Moderate bypass"]]
 # app 3.19.10, docs/dev/map-writes.md). 0 is a new zone's default, before a mode is picked. Labels only: the panel
 # never changes it.
 NOVIS_BYPASS_OPTIONS = [[0, "not set"], [1, "Gentle contact"], [2, "Moderate bypass"], [3, "Sensitive bypass"]]
+# An area's head labels, in the robot's head numbers ([static read] app 3.19.10, docs/dev/map-writes.md): which heads
+# the area is for. The app offers these four; Smart Cover only on some robot bodies.
+AREA_HEADS = {1: "Snow blower", 2: "Blower", 3: "Lawn mower", 4: "Smart Cover"}
+
+
+def area_heads(value) -> list | None:
+    """Valid head labels, sorted, or None: a non-empty list of distinct whole numbers from AREA_HEADS."""
+    if not isinstance(value, list) or not value:
+        return None
+    if not all(type(x) is int and x in AREA_HEADS for x in value) or len(set(value)) != len(value):
+        return None
+    return sorted(value)
+
+
 KIND_LABELS = {"areas": "Area", "nogozones": "No-go zone", "novisionzones": "No-vision zone", "elec_fence": "Fence",
                "pathways": "Pathway", "sidewalks": "Sidewalk", "deadends": "Dead end"}
 ADDABLE = ("areas", "nogozones", "novisionzones", "pathways", "deadends")
@@ -203,11 +217,14 @@ def summary(raw: dict, gps_ref, cfd: dict | None = None) -> list[dict]:
                "length_m": round(path_length(pts, closed), 1), "enable": f.get("enable")}
         if kind in LINES:
             row["start_id"], row["end_id"] = f.get("start_id"), f.get("end_id")
+        if kind == "sidewalks":
+            row["head_type"] = f.get("head_type")        # 1 the snow blower's; 4 a patrol line, 99 path memory
         if kind == "novisionzones":
             level = f.get("by_pass_level")
             row["bypass"] = next((name for v, name in NOVIS_BYPASS_OPTIONS if v == level), None) or \
                 (f"{level} (not matched yet)" if level is not None else None)
         if kind == "areas":
+            row["labels"] = f.get("labels") if isinstance(f.get("labels"), list) else None   # which heads it is for
             c = cfd_areas.get(str(f.get("id"))) or {}
             row["low_cfd"] = {k: c.get(k) for k in ("area_max_low_cfd_dis", "path_max_low_cfd_dis") if k in c}
             slope = f.get("slope_degrees")
@@ -560,6 +577,14 @@ def apply_edit(raw: dict, edit: dict, gps_ref, id_floor: int = 0) -> tuple[dict,
             raise EditError("a name is required")
         f["name"] = new
         return m, f"renamed “{name}” to “{new}”"
+    if op == "labels":
+        if kind != "areas":
+            raise EditError("only an area has head labels")
+        heads = area_heads(edit.get("labels"))
+        if heads is None:
+            raise EditError("pick at least one head: " + ", ".join(f"{k} {v}" for k, v in AREA_HEADS.items()))
+        f["labels"] = heads
+        return m, f"“{name}” is for {', '.join(AREA_HEADS[x].lower() for x in heads)}"
     if op == "enable":
         if "enable" not in f:
             raise EditError("this feature has no on/off switch")

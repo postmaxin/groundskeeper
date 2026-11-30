@@ -11,15 +11,6 @@ const NOT_DOCKABLE = new Set(["charging_break", "returning", "docking", "docked"
 const ops = { followTimer: null, pinnedCam: null, confirm: null, editing: null, drawing: null, planId: null, watch: null,
               mode: savedLiveMode(), camAway: false, arm: null, sending: null, mini: null, feed: null };
 
-async function postJSON(url, body) {
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
-  const text = await r.text();
-  let data = null;
-  try { data = JSON.parse(text); } catch { /* not json */ }
-  if (!r.ok) throw new Error((data && (data.detail || data.error)) || `${r.status} ${text}`);
-  return data;
-}
-
 // A view opened straight from its URL can render before the first SSE status arrives.
 async function currentStatus() {
   if (!state.status) { try { state.status = await getJSON("/api/status"); } catch { /* the stream will fill it */ } }
@@ -50,7 +41,7 @@ function whyCard(w) {
   return h("div", { class: `card${w.held && w.held.severity === "block" ? " attention" : ""}` },
     h("p", { class: "label" }, w.held ? "Why it stopped" : "Last run"),
     whyList(items),
-    w.last_run ? h("p", { class: "muted tiny", style: "margin:4px 0 0" },
+    w.last_run ? h("p", { class: "muted tiny m-0 mt-4" },
       h("a", { href: `#runs/${w.last_run.run_id}` }, "Open the run"), ` · ended ${when(w.last_run.ended)}`) : null);
 }
 
@@ -99,7 +90,7 @@ function switchChip(key, label, on, what) {
   return h("button", { type: "button", class: `chip switchchip${on ? " on" : ""}`, "aria-pressed": on ? "true" : "false",
                        title: on ? `${label} is on: click to switch it off` : `Switch ${label.toLowerCase()} on…`,
     onclick: async () => {
-      if (!on && prompt(`Type ENABLE to ${what}.`) !== "ENABLE") return;
+      if (!on && !(await askEnable(label.toLowerCase(), what))) return;
       try { await putJSON(`/api/settings/${key}`, !on); toast(`${label} ${on ? "off" : "on"}.`); }
       catch (e) { toast(e.message); return; }
       try { state.status = await getJSON("/api/status"); renderChips(state.status); } catch { /* the stream catches up */ }
@@ -190,8 +181,7 @@ function miniSlot() { return (ops.mini ||= h("div", { class: "minimap" })); }
 // Kept as one element across renders: it holds the live map while the camera layout is on.
 function miniMapCard() {
   ops.miniCard ||= h("div", { class: "card" },
-    h("div", { class: "row gap", style: "justify-content:space-between" },
-      h("p", { class: "label", style: "margin:0" }, "Map"),
+    cardHead("Map",
       h("button", { type: "button", class: "linkbtn small", onclick: () => setLiveMode("map") }, "Map layout")),
     miniSlot(),
     // The imagery's credit, which its terms ask for: the big map's credit line stays in the big slot (#203).
@@ -204,10 +194,9 @@ function miniMapCard() {
 // In the camera layout while no camera sees the robot: why the map is big, and the chips to pin a camera anyway.
 function camAwayCard(d) {
   return h("div", { class: "card" },
-    h("div", { class: "row gap", style: "justify-content:space-between" },
-      h("p", { class: "label", style: "margin:0" }, "Follow-cam"),
+    cardHead("Follow-cam",
       d.yard ? yardLine(d.yard) : null),
-    h("p", { class: "muted small", style: "margin:4px 0" }, d.cam
+    h("p", { class: "muted small m-0 mt-4 mb-4" }, d.cam
       ? "No camera sees the robot, so the map is shown. The camera comes back when the robot drives into view."
       : ["No yard camera is set up, so the map is shown. Pick yard cameras and draw what each covers in ",
          h("a", { href: "#settings/cameras" }, "Settings → Cameras"), "."]),
@@ -287,7 +276,7 @@ function emergencyCard(s, pinned = false) {
     h("div", { class: "ehalf" }, button("stop", "Stop", "■", ""),
       button("cmd_recharge", pinned ? "Dock" : "Return to dock", "⌂", "")),          // pinned: a third of a phone
     armedLabel ? h("p", { class: "armhint", role: "status" }, `Armed: tap “${armedLabel}” again within 4 seconds to send it.`)
-      : h("p", { class: "muted small ehint", style: "margin:8px 0 0" }, why || (pinned ? "Two taps: the first arms, the second sends."
+      : h("p", { class: "muted small ehint m-0 mt-8" }, why || (pinned ? "Two taps: the first arms, the second sends."
         : "These need two taps: the first arms the button (it turns amber), the second sends.")));
 }
 
@@ -324,10 +313,26 @@ function reportSend(r, label) {
         : r.confirmed === false ? `${label}: sent, but ${r.confirm}` : `${label}: sent, checking that the robot follows…`);
 }
 
+// The heads a plan is for, from its areas' labels (server: control.AREA_LABELS, /api/plans `heads`), and whether the
+// attached head is one of them: true, false, or null when the panel can't tell. The start check decides; this only
+// says so beside the plan. Head numbers to label names as control.HEAD_LABEL (Mower Pro counts as a lawn mower).
+const HEAD_LABEL_NAME = { 1: "snow blower", 2: "blower", 3: "lawn mower", 4: "Smart Cover", 5: "lawn mower",
+                          10: "lawn mower" };
+const planOption = (p) => (p.heads && p.heads.length ? `${p.name} · ${p.heads.join(", ")}` : p.name);
+// true / false, or null when it can't be told. A plan runs with a head only when every labelled feature is for it
+// (`runs_with`, ADR 0015): a plan mixing lawn and snow areas is for neither. Older servers send only `heads`.
+function planFitsHead(p, headType) {
+  const want = HEAD_LABEL_NAME[headType];
+  if (!p || !want) return null;
+  if (Array.isArray(p.runs_with)) return p.runs_with.includes(want);
+  if (p.runs_with === null || !p.heads || !p.heads.length) return null;
+  return p.heads.includes(want);
+}
+
 function planAreas(p) {
   const names = {};
   for (const f of (state.mapData && state.mapData.geojson.features) || []) {
-    if (f.properties.kind === "areas") names[f.properties.id] = f.properties.name;
+    if (f.properties.kind === "areas" || f.properties.kind === "sidewalks") names[f.properties.id] = f.properties.name;
   }
   return (p.areaIds || []).map((id) => names[id] || `area ${id}`).join(", ");
 }
@@ -342,7 +347,7 @@ function readinessView(planId, full = false) {
   const key = String(planId), c = ready.cache.get(key);
   const el = h("div", { class: "readiness", "data-plan": key, "data-full": full ? "1" : "" });
   if (c) drawReadiness(el, c, full, planId);
-  else fill(el, h("p", { class: "muted small", style: "margin:0" }, "Checking the start rules…"));
+  else fill(el, h("p", { class: "muted small m-0" }, "Checking the start rules…"));
   if (!c || Date.now() - c.at > 30000) refreshReadiness(planId);
   return el;
 }
@@ -362,7 +367,7 @@ async function refreshReadiness(planId) {
 function drawReadiness(el, c, full, planId) {
   const again = h("button", { type: "button", class: "linkbtn", style: "font-size:inherit;min-height:0", onclick: () => refreshReadiness(planId) }, "check again");
   if (c.error) {
-    fill(el, h("p", { class: "small", style: `color:${AMBER};margin:0` }, `Could not check the start rules: ${c.error} · `, again));
+    fill(el, stateLine("error", `Could not check the start rules: ${c.error}`, () => refreshReadiness(planId)));
     return;
   }
   const r = c.r, hard = r.checks.some((x) => x.ok === false && x.hard);
@@ -375,12 +380,12 @@ function drawReadiness(el, c, full, planId) {
     : !r.enabled && r.reason === "ok" ? [MUTED, "Every start check passes (control is off, so nothing would be sent)"]
     : [hard ? CORAL : AMBER, `A start would be refused: ${r.reason}`];
   const head = h("span", { class: "readyhead small" }, dot(color), h("span", null, text));
-  const foot = h("p", { class: "muted tiny", style: "margin:2px 0 0" }, `Checked at ${clock(c.at / 1000)} · `, again, " · ",
+  const foot = h("p", { class: "muted tiny m-0 mt-2" }, `Checked at ${clock(c.at / 1000)} · `, again, " · ",
     h("a", { href: "#settings/rules" }, "the rules"));
   const why = (r.why || []).length && !r.would_send ? whyList(r.why) : null;
   const checks = h("details", { class: "allchecks" },
     h("summary", { class: "muted small", "data-key": "ready-checks" }, "Every check"), checkList(r.checks));
-  if (full) fill(el, h("p", { style: "margin:0" }, head), why, why ? checks : checkList(r.checks), foot);
+  if (full) fill(el, h("p", { class: "m-0" }, head), why, why ? checks : checkList(r.checks), foot);
   else fill(el, h("details", { open: ready.open || null, ontoggle: (e) => { ready.open = e.target.open; } },
     h("summary", { "data-key": "ready-summary" }, head), why, why ? checks : checkList(r.checks), foot));
 }
@@ -393,17 +398,52 @@ function pendingCard(p, controlOn) {
     p.camera ? h("img", { class: "snap", alt: `Current view from ${p.camera}`, src: `/api/frigate/snapshot/${encodeURIComponent(p.camera)}.jpg?height=360&t=${Date.now()}` }) : null,
     checkList(p.checks),
     controlOn ? null : h("p", { class: "muted small" }, "Control is switched off, so confirming is logged but does not start the robot."),
-    h("div", { class: "row gap" },
-      h("button", { type: "button", class: "btn pri", "data-key": "pending-start", onclick: async (e) => {
-        e.target.disabled = true;
-        try {
-          const r = await postJSON("/api/schedule/pending/confirm");
-          toast(r.sent ? `Started ${p.plan}.` : `Not started: ${r.refused || r.error || r.msg}`);
-        } catch (err) { toast(err.message); }
-        refreshLive();
-      } }, "Start it"),
-      h("button", { type: "button", class: "btn", "data-key": "pending-dismiss",
-        onclick: async () => { await postJSON("/api/schedule/pending/dismiss"); refreshLive(); } }, "Not now")));
+    h("div", { class: "row gap" }, pendingStartButton(p),
+      h("button", { type: "button", class: "btn", "data-key": "pending-dismiss", onclick: async () => {
+        try { await postJSON("/api/schedule/pending/dismiss"); } catch (err) { toast(err.message); }
+        redrawPending();
+      } }, "Not now")),
+    h("p", { class: "muted small m-0 mt-8" }, "Two taps: the first arms Start it, the second starts the robot."));
+}
+
+// Start it moves the robot, so it is two taps like the emergency card's (docs/dev/ui-design.md → Confirming): the
+// first arms it for 4 s (amber, "Tap again to start", a draining bar), the second sends. It is on Live and Schedule.
+const PENDING = "pending-start";
+const redrawPending = () => (state.view === "schedule" ? renderSchedule() : refreshLive());
+function pendingStartButton(p) {
+  const arm = ops.arm && ops.arm.cmd === PENDING && Date.now() < ops.arm.until ? ops.arm : null;
+  const busy = ops.sending === PENDING;
+  const el = h("button", { type: "button", class: `btn pri${arm ? " armed" : ""}`, "data-key": "pending-start",
+    "data-nofocus": arm ? "" : null, disabled: busy || null, "aria-live": "polite", onclick: () => pendingStartTap(p) },
+    busy ? "Starting…" : arm ? h("span", { class: "armtext" }, h("b", null, "Tap again to start"),
+      h("small", null, "or wait to cancel")) : "Start it",
+    arm ? h("span", { class: "armbar", "aria-hidden": "true" }) : null);
+  // A redraw mid-countdown starts the bar part-way through, as the emergency card's does.
+  if (arm) el.lastChild.style.animationDelay = `-${4000 - (arm.until - Date.now())}ms`;
+  return el;
+}
+async function pendingStartTap(p) {
+  const f = document.activeElement;              // never left focused: Space or Enter on it would be the second tap
+  if (f && f.dataset && f.dataset.key === PENDING) f.blur();
+  const a = ops.arm;
+  if (a && a.cmd === PENDING && Date.now() - a.at < ARM_MIN_GAP_MS) return;   // a bounce, not a decision
+  if (!a || a.cmd !== PENDING || Date.now() > a.until) {
+    ops.arm = { cmd: PENDING, at: Date.now(), until: Date.now() + 4000 };
+    redrawPending();
+    setTimeout(() => {
+      if (ops.arm && ops.arm.cmd === PENDING && Date.now() >= ops.arm.until) { ops.arm = null; redrawPending(); }
+    }, 4100);
+    return;
+  }
+  ops.arm = null;
+  ops.sending = PENDING;
+  redrawPending();
+  try {
+    const r = await postJSON("/api/schedule/pending/confirm");
+    toast(r.sent ? `Started ${p.plan}.` : `Not started: ${r.refused || r.error || r.msg}`);
+  } catch (err) { toast(err.message); }
+  ops.sending = null;
+  redrawPending();
 }
 
 // Which camera the follow-cam shows (pinned, or the one whose coverage holds the robot), the yard cameras, the yard check.
@@ -427,13 +467,12 @@ const camChips = (d) => (d.cams.length > 1 ? h("div", { class: "camchips" },
 
 function followCamCard(d) {
   return h("div", { class: "card" },
-    h("div", { class: "row gap", style: "justify-content:space-between" },
-      h("p", { class: "label", style: "margin:0" }, "Follow-cam"),
+    cardHead("Follow-cam",
       d.yard ? yardLine(d.yard) : null),
     d.cam ? camFeed(d.cam, 360, "snap")
           : h("p", { class: "muted small" }, "Pick yard cameras in ", h("a", { href: "#settings/cameras" }, "Settings"), " to see the robot here."),
     d.cam ? h("p", { class: "muted small" }, d.pinned ? `${d.cam} (pinned)` : `${d.cam} · ${d.reason}`) : null,
-    d.cam ? h("p", { class: "small", style: "margin:4px 0 0" }, h("button", { type: "button", class: "linkbtn", onclick: () => setLiveMode("camera") }, "Camera layout"),
+    d.cam ? h("p", { class: "small m-0 mt-4" }, h("button", { type: "button", class: "linkbtn", onclick: () => setLiveMode("camera") }, "Camera layout"),
               h("span", { class: "muted" }, ": the picture big, with pause and stop beside it")) : null,
     camChips(d));
 }
@@ -510,7 +549,12 @@ function startFollowTimer() {
 function controlCard(s) {
   const o = s.ops || {};
   const on = o.control_enabled;
-  const plans = state.plansCache || [];
+  // Only the plans that can run with the head on the robot: a plan for another head would only be refused by the
+  // start check (Plan is for the attached head). One the panel can't judge (no labels, head not known) stays listed.
+  const headType = s.robot && s.robot.head_type;
+  const allPlans = state.plansCache || [];
+  const plans = allPlans.filter((p) => planFitsHead(p, headType) !== false);
+  const otherHead = allPlans.length - plans.length;
   // Live re-renders on every status event, so the picked plan lives in ops.planId, not in the <select>.
   if (!plans.some((p) => p.id === ops.planId)) ops.planId = plans[0]?.id ?? null;
   const plan = plans.find((p) => p.id === ops.planId);
@@ -570,8 +614,8 @@ function controlCard(s) {
   if (known && running && emergencyShown(s)) return null;
   const batt = s.robot?.battery;
   return h("div", { class: `card${held ? " attention" : ""}` },
-    h("div", { class: "row gap", style: "justify-content:space-between;align-items:baseline" },
-      h("p", { class: "label", style: "margin:0" }, "Control"),
+    h("div", { class: "row gap between items-baseline" },
+      h("p", { class: "label m-0" }, "Control"),
       known ? h("span", { class: "small", "data-key": "control-state" },
         h("span", { style: `color:${stateColor(s)}` }, s.pause_reason ? `paused: ${s.pause_reason}` : s.state),
         typeof batt === "number" ? h("span", { class: "muted" }, ` · ${num(batt)}%`) : null) : null),
@@ -580,13 +624,18 @@ function controlCard(s) {
       h("label", { for: "ctlplan", class: "muted small" }, "Plan"),
       h("select", { id: "ctlplan", class: "field", "data-key": "ctl-plan",
         onchange: (e) => { ops.planId = Number(e.target.value); closeConfirm(); refreshLive(); } },
-        plans.map((p) => h("option", { value: p.id, selected: p.id === ops.planId || null }, p.name))),
-      h("p", { class: "muted small", style: "margin:-4px 0 8px" }, `Mows ${planAreas(plan) || "no areas"}`),
+        plans.map((p) => h("option", { value: p.id, selected: p.id === ops.planId || null }, planOption(p)))),
+      h("p", { class: "muted small", style: "margin:-4px 0 8px" }, `Covers ${planAreas(plan) || "no areas"}`,
+        otherHead ? ` · ${otherHead} more for other heads (not listed)` : null),
       h("button", { type: "button", class: "btn pri wide ctlstart", "data-key": "ctl-start_plan",
         disabled: disabled || !plan || !!idle.start_plan || null, title: idle.start_plan || null,
         onclick: startPicked }, plan ? `Start ${plan.name}…` : "Start plan…"),
       readinessView(plan.id)]
-      : h("p", { class: "muted small" }, "No plans on the robot. Make them in the Yarbo app; they appear here (",
+      : otherHead
+        ? h("p", { class: "muted small" }, `No plan on the robot is for the ${HEAD_LABEL_NAME[headType]}: `,
+            `${otherHead === 1 ? "its plan is" : `its ${otherHead} plans are`} for other heads. Make one in the Yarbo `,
+            `app with areas labelled for the ${HEAD_LABEL_NAME[headType]}; it appears here.`)
+        : h("p", { class: "muted small" }, "No plans on the robot. Make them in the Yarbo app; they appear here (",
           h("a", { href: "#help/not-yet" }, "the panel cannot make plans yet"), ").")) : null,
     runLine,
     runButtons ? h("div", { class: "ctlrunbtns" }, runButtons) : null,
@@ -736,7 +785,7 @@ function drawConfirm() {
     !c.previewOnly && softOnly && c.cmd === "start_plan" ? h("label", { class: "row gap small" },
       h("input", { type: "checkbox", checked: c.override || null, onchange: (e) => { c.override = e.target.checked; drawConfirm(); } }),
       start ? "Start anyway" : "Override the soft checks above") : null,
-    h("div", { class: "row gap", style: "justify-content:flex-end;margin-top:12px" },
+    h("div", { class: "row gap end mt-12" },
       h("button", { type: "button", class: "btn", onclick: closeConfirm }, c.previewOnly ? "Close" : "Cancel"),
       // c.sending: once Send is pressed nothing in the dialog can send again or change what is sent. The redraw
       // (a start point's checks coming back, the override box) would otherwise rebuild Send as enabled while the
@@ -771,7 +820,7 @@ function checksBlock(c, p) {
   return h("div", { class: "checksum" },
     h("button", { type: "button", class: "checkshead", "aria-expanded": String(!!c.showAll), "data-key": "confirm-checks",
       onclick: () => { c.showAll = !c.showAll; drawConfirm(); } },
-      dot(!fails.length ? GREEN : hard ? CORAL : AMBER), h("span", { style: "flex:1" }, head),
+      dot(!fails.length ? GREEN : hard ? CORAL : AMBER), h("span", { class: "grow" }, head),
       h("span", { class: "muted small" }, c.showAll ? "Hide ▴" : "Show all ▾")),
     fails.length && !c.showAll ? h("ul", { class: "checkfails" }, fails.map((x) => h("li", null,
       h("b", { style: `color:${x.hard ? CORAL : AMBER}` }, x.name), x.detail ? `: ${x.detail}` : null,
@@ -805,14 +854,14 @@ function startAtRow(c) {
     h("div", { class: "seg fullseg", role: "group", "aria-label": "Start at" },
       seg("begin", "The beginning", "confirm-begin"), seg("part", "Part-way", "confirm-part")),
     part ? [
-      h("label", { class: "row gap", style: "align-items:center;margin:8px 0 0" },
+      h("label", { class: "row gap items-center m-0 mt-8" },
         h("span", null, "From"),
         h("input", { class: "field pctbox", type: "text", inputmode: "numeric", maxlength: "2", "data-key": "confirm-from",
           value: s.typed ?? "", disabled: c.sending || null,
           "aria-invalid": s.invalid && String(s.typed ?? "").trim() ? "true" : null,      // empty: not wrong yet
           oninput: (e) => typed(e.target.value) }),
         h("span", null, "% of the plan")),
-      h("p", { class: "muted small", style: "margin:4px 0 0" },
+      h("p", { class: "muted small m-0 mt-4" },
         s.invalid ? "A whole number from 1 to 99."
         : left && s.pct === left.pct ? `Filled in from the last run: it stopped at ${left.pct}% (${day}).`
         : left ? `The last run stopped at ${left.pct}% (${day}).` : "A whole number from 1 to 99.")] : null);
@@ -840,7 +889,7 @@ async function renderSchedule() {
   const upcoming = d.upcoming.map((u) => {
     const w = u.window, ev = u.last_eval;
     return h("div", { class: "card" },
-      h("div", { class: "row gap", style: "justify-content:space-between;flex-wrap:wrap" },
+      h("div", { class: "row gap between wrap" },
         h("b", null, w.name || planName(w.plan_id)),
         h("span", { class: "muted small" }, u.active ? "window open now" : u.next ? `next ${when(u.next)}` : "no upcoming window")),
       kv("Plan", planName(w.plan_id)),
@@ -853,11 +902,14 @@ async function renderSchedule() {
       h("div", { class: "row gap" },
         h("button", { type: "button", class: "btn slim", onclick: () => { ops.editing = { ...w }; renderSchedule(); } }, "Edit"),
         h("button", { type: "button", class: "btn slim", onclick: () => save(d.windows.map((x) => (x.id === w.id ? { ...x, enabled: !x.enabled } : x))) }, w.enabled ? "Disable" : "Enable"),
-        h("button", { type: "button", class: "btn slim", onclick: () => { if (confirm(`Delete this window?`)) save(d.windows.filter((x) => x.id !== w.id)); } }, "Delete")));
+        h("button", { type: "button", class: "btn slim", onclick: async () => {
+          if (await confirmDialog({ title: "Delete this window?", action: "Delete", danger: true }))
+            save(d.windows.filter((x) => x.id !== w.id));
+        } }, "Delete")));
   });
   fill(panel,
     h("div", { class: "healthbar" },
-      h("p", { class: "muted small", style: "margin:0" }, "The panel owns scheduling. Inside a window it checks the gates every minute and asks you to confirm once they all pass."),
+      h("p", { class: "muted small m-0" }, "The panel owns scheduling. Inside a window it checks the gates every minute and asks you to confirm once they all pass."),
       h("button", { type: "button", class: "btn pri", onclick: () => { ops.editing = { days: [1, 4], start: "09:00", end: "14:00", head: "mower", plan_id: d.plans[0]?.id ?? null, enabled: true, auto_start: false, name: "" }; renderSchedule(); } }, "Add window")),
     d.pending ? h("div", { class: "pad0" }, pendingCard(d.pending, state.status?.ops?.control_enabled)) : null,
     robotSchedulesCard(d.robot_schedules, planName),
@@ -880,7 +932,7 @@ function robotSchedulesCard(list, planName) {
   if (!list || !list.length) return null;
   return h("div", { class: "card", style: "margin:12px" },
     h("p", { class: "label" }, h("span", { style: `color:${AMBER}` }, "On the robot itself")),
-    h("p", { class: "small", style: "margin:0 0 6px" },
+    h("p", { class: "small m-0 mb-6" },
       `${list.length === 1 ? "A schedule was" : `${list.length} schedules were`} saved in the Yarbo app. They start mows without the run rules (dry lawn, yard clear, someone home, daylight). Remove them in the app to let the panel decide.`),
     list.map((s) => kv(s.name || `Schedule ${s.id}`,
       `${s.enabled ? "on" : "off"} · ${planName(s.plan_id)} · ${s.days.join(", ") || "no days"} · ${s.start_utc || "?"}–${s.end_utc || "?"} UTC`)));
@@ -894,7 +946,7 @@ function windowEditor(w, d, save) {
     h("div", { class: "formgrid" },
       field("Name (optional)", h("input", { class: "field", value: w.name || "", oninput: (e) => { w.name = e.target.value; } })),
       field("Plan", h("select", { class: "field", onchange: (e) => { w.plan_id = Number(e.target.value); } },
-        d.plans.map((p) => h("option", { value: p.id, selected: p.id === w.plan_id }, p.name)))),
+        d.plans.map((p) => h("option", { value: p.id, selected: p.id === w.plan_id }, planOption(p))))),
       field("From", h("input", { class: "field", type: "time", value: w.start, oninput: (e) => { w.start = e.target.value; } })),
       field("To", h("input", { class: "field", type: "time", value: w.end, oninput: (e) => { w.end = e.target.value; } })),
       field("Head", h("select", { class: "field", onchange: (e) => { w.head = e.target.value; } },
@@ -927,13 +979,13 @@ async function renderMaintenance() {
   const count = (it, v) => `${num(v, ["mows", "runs", "charge_cycles", "head_change"].includes(it.unit) ? 0 : 1)}${UNIT[it.unit] ? ` ${UNIT[it.unit]}` : ""}`;
   fill(panel,
     h("div", { class: "healthbar" },
-      h("p", { class: "muted small", style: "margin:0" }, "Counters come from recorded runs. Intervals start at Yarbo's own advice where it gives one; “Done” restarts the count."),
+      h("p", { class: "muted small m-0" }, "Counters come from recorded runs. Intervals start at Yarbo's own advice where it gives one; “Done” restarts the count."),
       h("span", { class: "muted small" }, `blade ${num(d.counters.blade_hours, 1)} h · ${num(d.counters.distance_km, 1)} km · ${d.counters.runs} runs · ${d.counters.charge_cycles} charges`)),
     h("div", { class: "healthgrid" }, d.items.map((it) => h("div", { class: "card" },
-      h("div", { class: "row gap", style: "justify-content:space-between" }, h("b", null, it.name),
+      h("div", { class: "row gap between" }, h("b", null, it.name),
         h("span", { class: "small", style: `color:${color(it.due)}` }, it.due)),
       h("p", { class: "muted small" }, it.unit_label),
-      it.recommended ? h("p", { class: "muted tiny", style: "margin:0 0 6px" },
+      it.recommended ? h("p", { class: "muted tiny m-0 mb-6" },
         h("a", { href: it.recommended.source, target: "_blank", rel: "noopener" }, it.recommended.says),
         it.recommended.interval !== null && (it.recommended.interval !== it.interval || it.recommended.unit !== it.unit)
           ? [" · ", h("button", { type: "button", class: "linkbtn", style: "font-size:inherit;min-height:0",
@@ -947,7 +999,10 @@ async function renderMaintenance() {
           onchange: (e) => saveItems(raw.map((x) => (x.id === it.id ? { ...x, interval: e.target.value ? Number(e.target.value) : null } : x))) })) : null,
       h("div", { class: "row gap" },
         h("button", { type: "button", class: "btn slim", onclick: async () => { await postJSON(`/api/maintenance/${it.id}/done`, {}); toast(`${it.name}: marked done.`); renderMaintenance(); } }, "Mark done"),
-        h("button", { type: "button", class: "btn slim", onclick: () => { if (confirm(`Remove “${it.name}”?`)) saveItems(raw.filter((x) => x.id !== it.id)); } }, "Remove"))))),
+        h("button", { type: "button", class: "btn slim", onclick: async () => {
+          if (await confirmDialog({ title: `Remove “${it.name}”?`, action: "Remove", danger: true }))
+            saveItems(raw.filter((x) => x.id !== it.id));
+        } }, "Remove"))))),
     h("div", { class: "card", style: "margin:12px" }, h("p", { class: "label" }, "Add an item"),
       h("div", { class: "formgrid" },
         h("label", { class: "formrow" }, h("span", { class: "muted small" }, "Name"), h("input", { class: "field", id: "mnew" })),

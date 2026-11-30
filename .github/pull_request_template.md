@@ -8,6 +8,8 @@
 - [ ] New behaviour has a test with synthetic data; no real maps, captures, serials, addresses or coordinates added
 - [ ] `CHANGELOG.md` (Unreleased) and the matching `docs/user/` page updated, if a user would notice
 - [ ] Screenshots regenerated (`scripts/screenshots.py`), if the UI changed visibly
+- [ ] New or changed UI checked at 375 px, in the light theme, by keyboard and touch, with its loading, empty and error
+      states (`web/AGENTS.md`), if the UI changed
 - [ ] `docs/dev/` describes how it works now, and an ADR is added in `docs/dev/decisions/` if this changes a safety
       rule, how the panel reaches the robot, something hard to reverse, or overrides an ADR (or: not needed)
 
@@ -23,7 +25,8 @@
 
 ## What wasn't verified
 
-<!-- e.g. "not tried on a real robot", "not looked at on a phone". Say it here rather than leave it for review. -->
+<!-- e.g. "not tried on a real robot", "not looked at on a phone", "tried with the mower head only". Say it here
+rather than leave it for review. -->
 
 ## AI assistance
 

@@ -131,8 +131,9 @@ of 0 or more, for any other role. The 28:
 `check_map_connectivity`, `get_connected_wifi_info`, `get_connect_wifi_name`, `get_wifi_list`,
 `get_saved_wifi_list`, `bag_record`, `get_plan_feedback`, `get_recharge_path`, `mower_head_sensor_switch`.
 Not all of them are reads: `set_working_state`, `set_plan_roller`, `bag_record` and `mower_head_sensor_switch` are on
-it. Five of the panel's `READ_ONLY_COMMANDS` are not: `read_all_clean_area`, `read_low_cfd_config`,
-`read_tow_params`, `get_map_buckup_from_id` and `read_mower_pathway_params`.
+it. Seven of the panel's `READ_ONLY_COMMANDS` are not: `read_all_clean_area`, `read_low_cfd_config`,
+`read_tow_params`, `get_map_buckup_from_id`, `read_mower_pathway_params`, `read_pathway_params` and
+`read_sidewalk_params`.
 
 ## Read commands
 
@@ -146,6 +147,9 @@ it. Five of the panel's `READ_ONLY_COMMANDS` are not: `read_all_clean_area`, `re
 | `read_mower_area_params {id}` | One area's mow settings; id 0 in the answer = never saved (robot defaults) |
 | `read_mower_pathway_params {id}` | One pathway's mow settings |
 | `read_deadend_params {id}` | One dead end's settings; id 0 = never saved, which does not say which dead end it is |
+| `read_area_params {id}` | A snow blower area's settings. **[static read]** (app 3.19.10): the app waits 15 s for the answer; its keys are in `map-writes.md` (Snow blower area settings). Answer captured in #131 (firmware 3.14.11): `data` is the record, with its `id`; id 0 = never saved |
+| `read_pathway_params {id}` | A pathway's snow blower settings, the same record. **[static read]** (app 3.19.10), 15 s; in the same #131 capture as `read_area_params` |
+| `read_sidewalk_params {id}` | A snow blower sidewalk's settings (the app also reads a patrol line's with it). **[static read]** (app 3.19.10), 15 s; no answer seen yet |
 | `read_novisionzone {id}` | `{area_id: -1, by_pass_level, enable, id, name, range, ref}` |
 | `read_low_cfd_config` | Per-area low-confidence (dead-reckoning) limits, each area's size in m², `enable_advanced_fusion` |
 | `read_tow_params` | `{enable, move_speed}` |
@@ -164,9 +168,9 @@ Compute-only requests (the robot calculates and answers; nothing on it changes):
 
 | Command | Returns |
 |---|---|
-| `preview_snowbot_area_path {range, id, ref, algorithm_type, push_snow_dir, snowPiles, leaf_piles, slope_degrees}` | `{path: [{x, y, phi}], total_time (s)}` in the area's `ref` frame, using the area's saved settings. Works locally; about 9 s and ~1,100 points for a 1,750 m² area |
+| `preview_snowbot_area_path {range, id, ref, algorithm_type, push_snow_dir, snowPiles, leaf_piles, slope_degrees}` | `{path: [{x, y, phi}], total_time (s)}` in the area's `ref` frame, using the area's saved settings. Works locally; takes about ten seconds and a thousand-odd points for a large area |
 | `preview_plan_path {id, percent}` | The app sends it right before `start_plan`. Not yet known whether it only computes |
-| `check_map_connectivity {ids}` | Documented by community projects as a read-only check after a map write; not yet used by the panel |
+| `check_map_connectivity {ids}` | In Yarbo's own read-only set **[static read]** (app 3.19.10, above); community projects describe it as a check after a map write. Not used by the panel yet (#229) |
 
 **Privacy:** `get_map`, `read_gps_ref` and `get_device_msg` contain the home's GPS position, and the device
 snapshot also carries the LTE SIM ICCID. `get_wifi_list` names nearby networks. Keep raw dumps out of anything
@@ -293,7 +297,7 @@ What the app's code adds **[static read]**:
 ## Bluetooth (BLE) link (not used by the panel)
 
 The panel is cloud only (ADR 0007) and sends nothing over Bluetooth. This section records how the official app's
-Bluetooth link to the robot works, so a future route (draft ADR 0015, fork only) starts from known framing. It comes
+Bluetooth link to the robot works, so a future route (draft ADR 0017, fork only) starts from known framing. It comes
 from a static read of the Android app, not from a capture: nothing was sent to a robot. Every number marked **to
 confirm** is a literal the decompiler may have shown doubled (Dart tags small integers), and waits for an HCI capture.
 

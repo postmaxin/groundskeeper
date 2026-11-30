@@ -156,7 +156,7 @@ def test_adding_and_deleting_a_zone_are_sent_like_the_app():
     assert not p["blocked"] and [s["cmd"] for s in p["steps"]] == ["save_novisionzone", "del_novisionzone"]
     add, delete = p["steps"]
     assert add["payload"]["id"] == -1 and add["payload"]["enable"] is True and add["payload"]["by_pass_level"] == 0
-    assert set(add["payload"]) == {"range", "ref", "name", "id", "enable", "by_pass_level"}      # captures 221-235
+    assert set(add["payload"]) == {"range", "ref", "name", "id", "enable", "by_pass_level"}      # as in the captures
     assert add["big"] and delete["payload"] == {"id": 749}
 
 

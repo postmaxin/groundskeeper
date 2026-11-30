@@ -133,8 +133,8 @@ function camerasDraw() {
   const after = { "cam-open": "cam-close", "cam-retry": "cam-close", "cam-close": "cam-open" }[
     document.activeElement?.dataset?.key];
   keepFocus(cams.card, () => fill(cams.card,
-    h("div", { class: "row gap", style: "justify-content:space-between" },
-      h("p", { class: "label", style: "margin:0" }, "Cameras ",
+    h("div", { class: "row gap between" },
+      h("p", { class: "label m-0" }, "Cameras ",
         h("span", { class: "tip", tabindex: "0", "data-key": "cam-tip",
           title: "The robot's own cameras, not the yard cameras. They come " +
           "through Yarbo's cloud and Agora's network, one at a time, and only while this is open." }, "ⓘ")),
@@ -157,16 +157,16 @@ function camerasDraw() {
       cams.statsEl,
       cams.message ? h("p", { class: "small", style: `margin:6px 0 0;color:${colour}`, role: "status" },
                        cams.message) : null,
-      cams.hint ? h("p", { class: "muted small", style: "margin:4px 0 0", title: CAM_HELP[cams.hint] || null },
+      cams.hint ? h("p", { class: "muted small m-0 mt-4", title: CAM_HELP[cams.hint] || null },
                     cams.hint) : null,
       cams.phase === "error" ? h("button", { type: "button", class: "btn slim", "data-key": "cam-retry",
                                              style: "margin-top:6px",
                                              onclick: () => camerasStart({ on: true }) }, "Try again") : null]
     : [
-      h("div", { class: "row gap", style: "margin-top:6px" },
+      h("div", { class: "row gap mt-6" },
         h("button", { type: "button", class: "btn slim", "data-key": "cam-open", onclick: () => camerasOpen(),
           title: "Switch the robot's cameras on and show one here. Needs Control on." }, "Open")),
-      cams.message ? h("p", { class: "muted small", style: "margin:6px 0 0", role: "status" }, cams.message) : null]),
+      cams.message ? h("p", { class: "muted small m-0 mt-6", role: "status" }, cams.message) : null]),
     after);
 }
 

@@ -67,9 +67,9 @@ def test_gap_next_to_rtk_loss_is_labelled():
 
 
 def test_what_an_earlier_run_of_the_plan_mowed_is_neither_a_gap_nor_in_this_runs_share():
-    """Run 7 (2026-10-18) resumed run 6's plan the next morning: run 6's 10 % showed as gaps next to RTK loss."""
-    early = lambda x, y: y < 3                                     # noqa: E731  run 6 mowed the bottom...
-    later = stripes(skip=early, rtk_for=lambda x, y: 5 if 3 <= y < 3.6 else 4)    # ...run 7 the rest, on float at first
+    """A run that resumed an earlier run's plan: what the earlier run mowed used to show as gaps next to RTK loss."""
+    early = lambda x, y: y < 3                                     # noqa: E731  the earlier run mowed the bottom...
+    later = stripes(skip=early, rtk_for=lambda x, y: 5 if 3 <= y < 3.6 else 4)    # ...then the rest, on float at first
     square = [{"id": 1, "name": "sq", "poly": SQUARE}]
     alone = coverage.analyze(later, square, [], deck_m=0.53)["areas"][0]
     assert alone["gap_m2"] > 20 and any(g["cause"] == "next to RTK loss" for g in alone["gaps"])
@@ -122,7 +122,7 @@ def test_listener_tracks_rain_start():
 def test_a_repeated_rain_broadcast_is_one_rain_start():
     seen = []
     t = TempestListener(0, on_obs=seen.append, on_event=lambda k, m: seen.append(k))
-    for _ in range(2):                                   # the hub sends the same event twice (2026-10-09 15:01)
+    for _ in range(2):                                   # the hub can send the same event twice
         t.handle({"type": "evt_precip", "evt": [1700000500]})
     t.handle({"type": "evt_precip", "evt": [1700009000]})   # a later shower is a new one
     assert seen.count("rain_started") == 2

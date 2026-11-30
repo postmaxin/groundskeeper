@@ -669,7 +669,7 @@ def test_an_app_beat_slower_than_an_echo_never_matches(tmp_path, clocked):
 
 
 def test_the_review_case_echoes_stop_and_the_apps_beats_land_just_after_ours(tmp_path, clocked):
-    """Jeff's case: trust earned, then the cloud stops echoing and the app's 4 s beats land within the old 0.5 s of the
+    """A report: trust earned, then the cloud stops echoing and the app's 4 s beats land within the old 0.5 s of the
     panel's. With the panel's beats jittered they cannot stay there: trust goes and the app is seen."""
     rng = random.Random(1)
     r = _recorder(tmp_path)
