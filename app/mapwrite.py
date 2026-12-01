@@ -616,9 +616,11 @@ class _WriteLock:
 
     def __init__(self, writer):
         self._lock, self._writer = asyncio.Lock(), writer
+        self.holds = 0      # goes up at each hold: a start's checks see a whole write that ran between two reads (#269)
 
     async def __aenter__(self):
         await self._lock.acquire()
+        self.holds += 1
         self._writer.route, self._writer.cleared = None, False
         return self
 
