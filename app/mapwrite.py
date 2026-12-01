@@ -872,9 +872,18 @@ class MapWriter:
                                 (got.get(k) or "") != (want.get(k) or "") if k == "name" else got.get(k) != want.get(k))]
                         if diff:
                             leftovers.append(f"no-vision zone {s['robot_id']}: {', '.join(diff)} not as before")
+                # an area whose heads the write changed must be for its original heads again; labels the read-back
+                # lacks can't confirm that, so they count as not restored (as verify does)
+                for s in done:
+                    if s["op"] == "update" and s["kind"] == "areas" and "labels" in s["payload"] and not s.get("created"):
+                        got, want = mapstudio.find(after, s["kind"], s["robot_id"]), s["original"].get("labels")
+                        have = mapstudio.area_heads(got.get("labels") if got else None)
+                        if have is None or have != mapstudio.area_heads(want):
+                            leftovers.append(f"area {s['robot_id']}: head labels are not {want!r} as before")
                 result["rollback_ok"] = (_same_shapes(current, after, gps_ref)
                                          and not link_problems(current, after, current, gps_ref)
                                          and not any(x.startswith("no-vision zone") for x in leftovers)
+                                         and not any(x.startswith("area ") for x in leftovers)
                                          and not any("settings failed" in n for n in result["rollback"]))
                 result["after_rollback"] = leftovers if not result["rollback_ok"] else []
             self.store.event("map_write_failed", f"{error or 'verification failed'}; rolled back "

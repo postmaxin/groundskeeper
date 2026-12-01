@@ -5,6 +5,13 @@ robot card. Before 0.9.0 the panel had no version numbers; those changes are lis
 
 ## Unreleased
 
+### Fixed
+
+- **An undo of a head-label write is now checked against the original labels.** When a Map Studio write that changed
+  an area's heads failed its read-back and the robot took the undo's save but kept the new heads, the panel said the
+  undo was fine while the area was still for the other head. It now reports the undo as not done (check the map in
+  the app) when the heads read back differ from before or can't be read.
+
 ## 0.20.4 — 2026-11-29
 
 ### Security

@@ -137,5 +137,41 @@ def test_a_robot_that_does_not_keep_the_heads_is_undone(tmp_path):
     assert not r["ok"] and len(saves) == 2 and saves[-1]["labels"] == [1]      # the original record sent back
 
 
+class KeepsChangedLabelsOnUndo(AreaRobot):
+    """Takes the undo's save (shape back, reply ok) but leaves the area for the heads the write set."""
+
+    def _apply(self, cmd, payload):
+        if cmd == mapwrite.AREA_SAVE and self.saves_seen:
+            keep = ms.find(self.map, "areas", payload.get("id"))["labels"]
+            reply = super()._apply(cmd, payload)
+            ms.find(self.map, "areas", payload.get("id"))["labels"] = keep
+            return reply
+        if cmd == mapwrite.AREA_SAVE:
+            self.saves_seen = True
+        return super()._apply(cmd, payload)
+
+    saves_seen = False
+
+
+def _a_label_write_that_fails_on_shape(robot_class, tmp_path):
+    robot = robot_class(labelled(), mangle=[True])         # the first save comes back with a cut-short outline
+    _, w = writer(robot, tmp_path)
+    current = asyncio.run(robot.read_map())
+    draft, _ = ms.apply_edit(current, {"op": "labels", "kind": "areas", "id": 1, "labels": [1, 3]}, REF)
+    return asyncio.run(w.write(current, draft, REF)), robot
+
+
+def test_an_undo_that_leaves_the_new_heads_is_not_ok(tmp_path):
+    r, robot = _a_label_write_that_fails_on_shape(KeepsChangedLabelsOnUndo, tmp_path)
+    assert not r["ok"] and ms.find(robot.map, "areas", 1)["labels"] == [1, 3]
+    assert r["rollback_ok"] is False and any("head labels" in x for x in r["after_rollback"]), r
+
+
+def test_an_undo_that_puts_the_heads_back_is_ok(tmp_path):
+    r, robot = _a_label_write_that_fails_on_shape(AreaRobot, tmp_path)
+    assert not r["ok"] and ms.find(robot.map, "areas", 1)["labels"] == [1]
+    assert r["rollback_ok"] is True and r["after_rollback"] == [], r
+
+
 def mwrite_save():
     return mapwrite.AREA_SAVE
