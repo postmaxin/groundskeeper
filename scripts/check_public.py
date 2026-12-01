@@ -35,8 +35,11 @@ def run_cite_problems(path: str, text: str) -> list[tuple[int, str]]:
     """(line number, message) for each run cited by its number; released changelog sections are skipped."""
     out = []
     released = False  # the lines before the first heading and under "## Unreleased" are not released history
+    fenced = False  # a "## " line inside a code block is an example, not a heading
     for n, line in enumerate(text.splitlines(), 1):
-        if path in RUN_CITE_SKIP and line.startswith("## "):
+        if line.startswith("```"):
+            fenced = not fenced
+        if path in RUN_CITE_SKIP and line.startswith("## ") and not fenced:
             released = line[3:].strip().lower() != "unreleased"
         if released:
             continue

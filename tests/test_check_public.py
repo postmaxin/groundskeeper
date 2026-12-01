@@ -45,3 +45,9 @@ def test_a_run_cited_in_unreleased_is_caught_but_released_history_is_left_as_wri
 
 def test_every_other_file_is_checked_in_full():
     assert len(check_public.run_cite_problems("docs/x.md", CHANGELOG)) == 2
+
+
+def test_a_heading_inside_a_code_block_does_not_end_unreleased():
+    fence = "`" * 3
+    lines = ["## Unreleased", "", fence, "## Example", fence, "", f"- Fixed {RUN} 23 at the dock.", ""]
+    assert [n for n, _ in check_public.run_cite_problems("CHANGELOG.md", "\n".join(lines))] == [7]
