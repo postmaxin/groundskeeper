@@ -3,10 +3,11 @@
 The official app reads them with `read_area_params {id}`, `read_pathway_params {id}` and `read_sidewalk_params {id}`
 and waits 15 s for the `data_feedback` answer (the command table, **[static read]** of Yarbo app 3.19.10). What each
 field means and the app's names for its values are the static read of app 3.19.7 in docs/dev/map-writes.md ("Snow
-blower area settings"). A reply to `read_area_params` was captured in #131 (a community capture of the app on firmware
-3.14.11): `data` is the record itself, with its `id`. Replies to the pathway and sidewalk reads have not been seen, so
-the record is parsed defensively: `data` may be a dict, JSON text or wrapped once more, and a missing key shows as
-"—". Nothing here writes to the robot; the panel only shows what the app shows, in the app's words, with the stored
+blower area settings"). Replies to `read_area_params` and `read_pathway_params` were captured in #131 (a community
+capture of the app on firmware 3.14.11): `data` is the record itself, with its `id`. No `read_sidewalk_params` reply
+has been seen, and the pathway record has no `heavy_snow_mode` and no first and double pass split, so the record is
+parsed defensively: `data` may be a dict, JSON text or wrapped once more, and a missing key shows as "—".
+Nothing here writes to the robot; the panel only shows what the app shows, in the app's words, with the stored
 number beside every name the panel puts on it.
 
 Replies are matched by topic only, so the recorder serialises these reads and drops a late answer to a read that timed

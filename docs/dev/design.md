@@ -309,8 +309,9 @@ A skipped window records why and what would fix it.
   notification, so mower windows can stay through the snow season.
 - A head change is an alert and counts for the maintenance items that run "once per head change" (§15).
 - Map Studio shows a feature the settings of the heads it is for, a tab each (Mow / Blow / Snow, and Smart Cover): an
-  area's heads are its labels, a pathway gets Mow, Blow and Snow. Only the mow settings are read by the panel yet; the
-  other tabs say they are set in the Yarbo app. The mow editor holds the mower's record, so it is read-only when the map
+  area's heads are its labels, a pathway gets Mow, Blow and Snow. The panel reads the mow settings and the Snow
+  settings (#267), the latter read only; the other tabs say they are set in the Yarbo app.
+  The mow editor holds the mower's record, so it is read-only when the map
   leaves an area's labels out and the area's record shows it is only for other heads, and when the labels cannot be
   read; an unlabelled area stays editable (`areasettings.other_head_block`).
 - A plan's heads are the labels of its areas. "Plan is for the attached head" is a hard start check (§10.3), and

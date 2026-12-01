@@ -9,8 +9,8 @@ area and pass, {id, type, clean_index, clean_times, path, path_slope}, in the or
 * type 1 is the edge pass: around the area's outline (within about a decimetre of it) and its obstacles; no slope.
 * type 0 is the fill: the stripes; path_slope holds the stripe heading both ways (two angles pi apart, as the
   stripes themselves run).
-* clean_index is how far along that path the robot has got: a morning resume of a run paused overnight began part
-  way along the first area's edge pass, at about what the paused run had driven. The rest were at 0.
+* clean_index is how far along that path the robot has got: a resume of a paused run began part way along the
+  first area's edge pass, at about what the paused run had driven. The rest were at 0.
 * finishIds lists the passes done as {id, move_type} (move_type is the same 0 / 1).
 * The path is in the area's own frame (place_robot_path checks).
 Together a plan's entries come to about what the run and the run it resumed drove between them.
