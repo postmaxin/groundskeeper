@@ -21,13 +21,28 @@ SERIAL = re.compile(r"\b\d{8}[A-Z0-9]{4}\d{4}\b")          # the robot's 16-char
 DATA_FILES = re.compile(r"\.(?:db|sqlite3?|db-wal|db-shm|pcap|pcapng)$|(?:^|/)\.env$|(?:^|/)data/", re.I)
 IMAGES = re.compile(r"\.(?:png|jpe?g|webp|gif)$", re.I)
 IMAGES_OK = ("brand/", "web/", "docs/screenshots/")
-# "run 23", "runs 41 and 42": how a maintainer's own runs get cited. CHANGELOG.md keeps its released history as written.
+# "run 23", "runs 41 and 42": how a maintainer's own runs get cited. CHANGELOG.md keeps its released history as written,
+# but not the entries under "## Unreleased", which are still being written.
 RUN_CITE = re.compile(r"\bruns?(?:\s*#\s*|\s+|-)\d{1,3}(?:\s*(?:and|\+|/|,|-)\s*\d{1,3})*\b"
                       # not "runs 30 s after", "runs 1× to 300×", "run 0..100", "runs 0 to 42"
                       r"(?!\s*(?:s|ms|min|h|seconds?|minutes?|hours?|times)\b|\s*[×x%]|\.\.\d|\s*to\s*\d)",
                       re.I)
 RUN_CITE_SKIP = ("CHANGELOG.md",)
 SKIP_TEXT = re.compile(r"\.(?:png|jpe?g|webp|gif|ico|woff2?|ttf|pdf)$|^catalog/coverage/", re.I)
+
+
+def run_cite_problems(path: str, text: str) -> list[tuple[int, str]]:
+    """(line number, message) for each run cited by its number; released changelog sections are skipped."""
+    out = []
+    released = False  # the lines before the first heading and under "## Unreleased" are not released history
+    for n, line in enumerate(text.splitlines(), 1):
+        if path in RUN_CITE_SKIP and line.startswith("## "):
+            released = line[3:].strip().lower() != "unreleased"
+        if released:
+            continue
+        for m in RUN_CITE.finditer(line):
+            out.append((n, f"cites a run by its number ({m.group()!r}); describe the behaviour"))
+    return out
 
 
 def tracked() -> list[str]:
@@ -52,6 +67,7 @@ def main() -> int:
             text = (ROOT / path).read_text(encoding="utf-8")
         except (UnicodeDecodeError, FileNotFoundError):
             continue
+        problems += [f"{path}:{n}: {msg}" for n, msg in run_cite_problems(path, text)]
         for n, line in enumerate(text.splitlines(), 1):
             for m in PRIVATE_IP.finditer(line):
                 problems.append(f"{path}:{n}: private address {m.group()} (use 192.0.2.x in examples and tests)")
@@ -60,9 +76,6 @@ def main() -> int:
                     problems.append(f"{path}:{n}: email address (use user@example.com)")
             for m in SERIAL.finditer(line):
                 problems.append(f"{path}:{n}: looks like a robot serial (use YB0000DEMO0001)")
-            if path not in RUN_CITE_SKIP:
-                for m in RUN_CITE.finditer(line):
-                    problems.append(f"{path}:{n}: cites a run by its number ({m.group()!r}); describe the behaviour")
             for d in deny:
                 if d.lower() in line.lower():
                     problems.append(f"{path}:{n}: a value from .private-denylist")
