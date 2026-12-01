@@ -84,7 +84,8 @@ mowing rules. With resume after a guard pause switched on, a pause is not resume
 
 The robot must be docked and idle. Every write is read back and compared; on any mismatch everything sent is undone.
 
-A start and a write from this panel never overlap. A start or resume waits for a write in progress to finish. In the
+A start and a write from this panel never overlap. A start or resume waits for a write in progress to finish, and
+is refused if a write ran while its checks were being read (try it again). In the
 other direction, after a start or resume goes out, writes wait until the robot shows the plan running (it can take a
 few seconds), or for 3 minutes if it never does. Just before a write sends its first command, the panel also asks
 again that no plan is running, since reading the map first can take a while. A write refused this way says so and
