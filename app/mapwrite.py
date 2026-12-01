@@ -875,11 +875,18 @@ class MapWriter:
                 # an area whose heads the write changed must be for its original heads again; labels the read-back
                 # lacks can't confirm that, so they count as not restored (as verify does)
                 for s in done:
-                    if s["op"] == "update" and s["kind"] == "areas" and "labels" in s["payload"] and not s.get("created"):
-                        got, want = mapstudio.find(after, s["kind"], s["robot_id"]), s["original"].get("labels")
-                        have = mapstudio.area_heads(got.get("labels") if got else None)
-                        if have is None or have != mapstudio.area_heads(want):
-                            leftovers.append(f"area {s['robot_id']}: head labels are not {want!r} as before")
+                    if s["op"] != "update" or s["kind"] != "areas" or s.get("created") or "labels" not in s["payload"]:
+                        continue
+                    got, want = mapstudio.find(after, s["kind"], s["robot_id"]), s["original"].get("labels")
+                    have = got.get("labels") if got else None
+                    if mapstudio.area_heads(want) is not None:
+                        restored = mapstudio.area_heads(have) == mapstudio.area_heads(want)
+                    else:
+                        # no valid heads before (a new area has []): restored when it reads back exactly so; no
+                        # labels on either side can't be confirmed
+                        restored = isinstance(want, list) and have == want
+                    if not restored:
+                        leftovers.append(f"area {s['robot_id']}: head labels are not {want!r} as before")
                 result["rollback_ok"] = (_same_shapes(current, after, gps_ref)
                                          and not link_problems(current, after, current, gps_ref)
                                          and not any(x.startswith("no-vision zone") for x in leftovers)
@@ -913,7 +920,8 @@ class MapWriter:
                 r = await self._send(s["cmd"], s["original"], rollback=True)
                 notes.append(f"put back the {what} as it was ({s['label']}): "
                              f"{'sent' if r['ok'] else r.get('error') or r.get('msg')} - checked by the read-back below "
-                             f"(shape and links{', on/off, bypass and name' if s['kind'] == 'novisionzones' else ''})")
+                             f"({'shape, links and head labels' if 'labels' in s['payload'] else 'shape and links'}"
+                             f"{', on/off, bypass and name' if s['kind'] == 'novisionzones' else ''})")
                 continue
             if s["op"] == "add":
                 r = await self._send(DEL_CMD[s["kind"]], {"id": s["new_id"]}, rollback=True)

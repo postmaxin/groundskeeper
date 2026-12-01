@@ -173,5 +173,27 @@ def test_an_undo_that_puts_the_heads_back_is_ok(tmp_path):
     assert r["rollback_ok"] is True and r["after_rollback"] == [], r
 
 
+def _undo_from_no_heads(robot_class, tmp_path):
+    m = labelled()
+    m["areas"][0]["labels"] = []                          # as a new area is: no heads yet
+    robot = robot_class(m, mangle=[True])
+    _, w = writer(robot, tmp_path)
+    current = asyncio.run(robot.read_map())
+    draft, _ = ms.apply_edit(current, {"op": "labels", "kind": "areas", "id": 1, "labels": [3]}, REF)
+    return asyncio.run(w.write(current, draft, REF)), robot
+
+
+def test_an_undo_to_an_area_that_had_no_heads_is_ok(tmp_path):
+    r, robot = _undo_from_no_heads(AreaRobot, tmp_path)
+    assert not r["ok"] and ms.find(robot.map, "areas", 1)["labels"] == []
+    assert r["rollback_ok"] is True and r["after_rollback"] == [], r
+
+
+def test_an_undo_that_leaves_heads_on_an_area_that_had_none_is_not_ok(tmp_path):
+    r, robot = _undo_from_no_heads(KeepsChangedLabelsOnUndo, tmp_path)
+    assert not r["ok"] and ms.find(robot.map, "areas", 1)["labels"] == [3]
+    assert r["rollback_ok"] is False and any("head labels" in x for x in r["after_rollback"]), r
+
+
 def mwrite_save():
     return mapwrite.AREA_SAVE
